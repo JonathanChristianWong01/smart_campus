@@ -49,3 +49,23 @@ app.*.map.json
 
 # Widget Preview related
 .widget_preview/
+
+# Build Android dan plugin native
+/android/build/
+**/build/
+**/.cxx/
+**/.externalNativeBuild/
+**/.gradle/
+
+# Unduhan native sementara
+/_unduhan_native/
+
+# Model AI lokal
+*.gguf
+*.ggml
+
+# Konfigurasi lokal dan kunci
+local.properties
+key.properties
+*.jks
+*.keystore

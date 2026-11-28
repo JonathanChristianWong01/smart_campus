@@ -1,3 +1,4 @@
+import 'campus_ai_screen.dart';
 import '../widgets/baak_live_info.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:flutter/material.dart';
@@ -149,7 +150,7 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: _Layanan(
                         ikon: Icons.hub,
                         judul: 'Repositori',
-                        keterangan: 'Cari akun/repo GitHub',
+                        keterangan: 'Link GitHub per MK',
                         onTap: () => widget.onGantiTab(3),
                       ),
                     ),
@@ -172,18 +173,47 @@ class _HomeScreenState extends State<HomeScreen> {
                   ],
                 ),
                 const SizedBox(height: 10),
-                _Layanan(
-                  ikon: Icons.school,
-                  judul: 'Dicoding',
-                  keterangan: 'Buka platform belajar Dicoding',
-                  onTap: () async {
-                    bool ok = false;
-                    try {
-                      ok = await launchUrl(Uri.parse('https://www.dicoding.com/'), mode: LaunchMode.externalApplication);
-                    } catch (_) { ok = false; }
-                    if (!context.mounted || ok) return;
-                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Tidak dapat membuka Dicoding. Buka https://www.dicoding.com/ di browser.')));
-                  },
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: <Widget>[
+                    Expanded(
+                      child: _Layanan(
+                        ikon: Icons.school,
+                        judul: 'Dicoding',
+                        keterangan: 'Buka platform belajar Dicoding',
+                        onTap: () async {
+                          bool ok = false;
+                          try {
+                            ok = await launchUrl(
+                              Uri.parse('https://www.dicoding.com/'),
+                              mode: LaunchMode.externalApplication,
+                            );
+                          } catch (_) {
+                            ok = false;
+                          }
+                          if (!context.mounted || ok) return;
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text('Tidak dapat membuka Dicoding. Buka https://www.dicoding.com/ di browser.'),
+                            ),
+                          );
+                        },
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: _Layanan(
+                        ikon: Icons.auto_awesome,
+                        judul: 'AI',
+                        keterangan: 'Chat tanpa internet',
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (BuildContext c) => const CampusAiScreen(),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
                 const JudulBagian('Info Terbaru', ikon: Icons.campaign),
                 const BaakLiveInfo(),

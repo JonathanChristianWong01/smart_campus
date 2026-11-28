@@ -1,0 +1,30 @@
+cmake_minimum_required(VERSION 3.22)
+project(campus_vision LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 17)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_COMMON OFF CACHE BOOL "" FORCE)
+set(LLAMA_CURL OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_CPU_KLEIDIAI OFF CACHE BOOL "" FORCE)
+set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
+if(NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/llama/include/llama.h")
+  message(FATAL_ERROR "Run SIAPKAN_SUMBER_NATIVE.ps1 before building.")
+endif()
+add_subdirectory(llama EXCLUDE_FROM_ALL)
+# Build only the mtmd library, not its CLI/tools/common targets.
+add_library(campus_mtmd STATIC
+  llama/tools/mtmd/mtmd.cpp
+  llama/tools/mtmd/mtmd-audio.cpp
+  llama/tools/mtmd/clip.cpp
+  llama/tools/mtmd/mtmd-helper.cpp)
+target_include_directories(campus_mtmd PUBLIC llama/tools/mtmd PRIVATE llama llama/vendor)
+target_link_libraries(campus_mtmd PUBLIC llama ggml)
+add_library(campus_vision SHARED bridge.cpp)
+target_link_libraries(campus_vision PRIVATE campus_mtmd android log)
+target_link_options(campus_vision PRIVATE "-Wl,--exclude-libs,ALL")

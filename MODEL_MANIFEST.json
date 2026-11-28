@@ -1,0 +1,29 @@
+[
+  {
+    "kind": "vision",
+    "file": "Qwen2.5-VL-3B-Instruct-q4_k_m.gguf",
+    "size": 1929902656,
+    "sha256": "1c25a45390fe6e5e15365ec57ffb115d27edc2360eb8fe6da8069b000055ed3e",
+    "repo": "Mungert/Qwen2.5-VL-3B-Instruct-GGUF",
+    "revision": "15ec6d95a5426674d6c6620b009af6cf79fcdff2",
+    "url": "https://huggingface.co/Mungert/Qwen2.5-VL-3B-Instruct-GGUF/resolve/15ec6d95a5426674d6c6620b009af6cf79fcdff2/Qwen2.5-VL-3B-Instruct-q4_k_m.gguf"
+  },
+  {
+    "kind": "projector",
+    "file": "Qwen2.5-VL-3B-Instruct-mmproj-f16.gguf",
+    "size": 1338428640,
+    "sha256": "bfe23b6f49e1c5da0692000e81f7cf704e712c57b643b7ea694dfb27998cfa41",
+    "repo": "Mungert/Qwen2.5-VL-3B-Instruct-GGUF",
+    "revision": "15ec6d95a5426674d6c6620b009af6cf79fcdff2",
+    "url": "https://huggingface.co/Mungert/Qwen2.5-VL-3B-Instruct-GGUF/resolve/15ec6d95a5426674d6c6620b009af6cf79fcdff2/Qwen2.5-VL-3B-Instruct-mmproj-f16.gguf"
+  },
+  {
+    "kind": "speech",
+    "file": "ggml-base.bin",
+    "size": 147951465,
+    "sha256": "60ed5bc3dd14eea856493d334349b405782ddcaf0028d4b5df4088345fba2efe",
+    "repo": "ggerganov/whisper.cpp",
+    "revision": "5359861c739e955e79d9a303bcbc70fb988958b1",
+    "url": "https://huggingface.co/ggerganov/whisper.cpp/resolve/5359861c739e955e79d9a303bcbc70fb988958b1/ggml-base.bin"
+  }
+]

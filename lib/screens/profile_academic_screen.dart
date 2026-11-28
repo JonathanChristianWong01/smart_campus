@@ -19,6 +19,7 @@ class _ProfileAcademicScreenState extends State<ProfileAcademicScreen> {
   Map<String,dynamic>? data;
   String section='Dashboard';
   bool busy=false;
+  DateTime attendanceDate=DateUtils.dateOnly(DateTime.now());
   String? error;
   Map get actor=>data!['actor'] as Map;
   bool get admin=>actor['role']=='admin';
@@ -179,6 +180,46 @@ class _ProfileAcademicScreenState extends State<ProfileAcademicScreen> {
       if(v!=null&&mounted)await act(()=>store.grade(c['id'] as String,student,v['score']!,v['letter']!,v['note']!));
     }
   }
+  String get attendanceDay=>attendanceDate.toIso8601String().substring(0,10);
+  Map<String,dynamic>? attendanceRecord(Map c,int id){
+    final found=rows('attendance').where((r)=>r['class']==c['id']&&r['student']==id&&r['date']==attendanceDay);
+    return found.isEmpty?null:found.last;
+  }
+  Future<void> changeAttendanceDate()async{
+    final date=await showDatePicker(context:context,initialDate:attendanceDate,firstDate:DateTime(2020),lastDate:DateTime(DateTime.now().year+2));
+    if(date!=null&&mounted)setState(()=>attendanceDate=DateUtils.dateOnly(date));
+  }
+  Widget attendanceToolbar()=>Card(child:Padding(padding:const EdgeInsets.all(18),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+    const Text('Tanggal presensi',style:TextStyle(fontWeight:FontWeight.w800,color:Color(0xff143259),fontSize:16)),const SizedBox(height:10),
+    OutlinedButton.icon(onPressed:busy?null:changeAttendanceDate,icon:const Icon(Icons.calendar_month_outlined),label:Text('${attendanceDate.day.toString().padLeft(2,'0')}/${attendanceDate.month.toString().padLeft(2,'0')}/${attendanceDate.year} • Ganti tanggal')),
+    const SizedBox(height:10),Text(teacher?'Ketuk status di bawah nama Mahasiswa. Setiap pilihan langsung disimpan untuk tanggal ini; tidak ada status otomatis.':'Mode pemantauan. Status dicatat oleh Dosen yang berhak.',style:const TextStyle(fontSize:13,color:Color(0xff64748b),height:1.5)),
+  ])));
+  Widget attendanceClassCard(Map c){
+    final ids=rosterIds(c,true).toSet().toList()..sort((a,b)=>displayNameForId(a).toLowerCase().compareTo(displayNameForId(b).toLowerCase()));
+    final recorded=ids.where((id)=>attendanceRecord(c,id)!=null).length;
+    const statuses={'Hadir':'Hadir','Izin':'Izin','Sakit':'Sakit','Alpa':'Alpha'};
+    return Card(key:ValueKey('presence-class-${c['id']}'),child:Padding(padding:const EdgeInsets.all(18),child:Column(crossAxisAlignment:CrossAxisAlignment.stretch,children:[
+      Text(classLabel(c),style:const TextStyle(fontSize:16,fontWeight:FontWeight.w800,color:Color(0xff143259),height:1.5)),const SizedBox(height:8),
+      Text('${ids.length} Mahasiswa • $recorded tercatat • ${ids.length-recorded} belum dicatat',style:const TextStyle(fontSize:12,color:Color(0xff64748b),height:1.5)),
+      if(teacher&&c['teacher']!=actor['id'])const Padding(padding:EdgeInsets.only(top:8),child:Text('Hanya peserta pada pengajuan yang Anda ACC.',style:TextStyle(fontSize:12,color:Color(0xff64748b)))),
+      const SizedBox(height:16),
+      if(ids.isEmpty)const Padding(padding:EdgeInsets.symmetric(vertical:12),child:Text('Belum ada peserta aktif dengan KRS disetujui untuk kelas ini.',style:TextStyle(color:Color(0xff64748b),height:1.5))),
+      for(final id in ids)Container(key:ValueKey('presence-${c['id']}-$id'),margin:const EdgeInsets.only(bottom:14),padding:const EdgeInsets.all(14),decoration:BoxDecoration(color:const Color(0xfff6f8fc),border:Border.all(color:const Color(0xffe2e8f0)),borderRadius:BorderRadius.circular(16)),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        Text(displayNameForId(id),style:const TextStyle(fontSize:15,fontWeight:FontWeight.w800,color:Color(0xff143259))),const SizedBox(height:4),
+        Text('NIM ${data!['profiles']['$id']?['nim']??'belum diisi'} • @${usernameForId(id)}',style:const TextStyle(fontSize:12,color:Color(0xff64748b),height:1.5)),
+        const SizedBox(height:10),
+        Text(attendanceRecord(c,id)==null?'Belum dicatat pada tanggal ini':'Tersimpan: ${statuses[attendanceRecord(c,id)!['status']]??attendanceRecord(c,id)!['status']}',style:TextStyle(fontSize:12,fontWeight:FontWeight.w600,color:attendanceRecord(c,id)==null?const Color(0xff946200):const Color(0xff087e60))),
+        const SizedBox(height:10),Wrap(spacing:8,runSpacing:8,children:[for(final entry in statuses.entries)ChoiceChip(
+          key:ValueKey('presence-${c['id']}-$id-${entry.key}'),label:Text(entry.value),selected:attendanceRecord(c,id)?['status']==entry.key,
+          onSelected:teacher&&!busy?(_)=>act(()=>store.attendance(c['id'] as String,id,attendanceDay,entry.key)):null,
+          selectedColor:entry.key=='Alpa'?const Color(0xffffe5e5):entry.key=='Hadir'?const Color(0xffd9f4e7):const Color(0xfffff1c5),
+          labelStyle:const TextStyle(fontSize:13,fontWeight:FontWeight.w600),showCheckmark:true,
+        )]),
+      ])),
+    ])));
+  }
+  String displayNameForId(int id){final found=rows('users').where((u)=>u['id']==id);return found.isEmpty?'Akun tidak aktif':displayName(found.first);}
+  String usernameForId(int id){final found=rows('users').where((u)=>u['id']==id);return found.isEmpty?'tidak aktif':'${found.first['username']}';}
   Future<void> addGuidance() async {
     final student=await choose('Mahasiswa bimbingan PA',{for(final u in rows('users').where((u)=>u['role']=='Mahasiswa'&&data!['pa']['${u['id']}']==actor['id']))'${u['id']}':user(u['id'])});
     if(student==null||!mounted)return;
@@ -335,17 +376,19 @@ class _ProfileAcademicScreenState extends State<ProfileAcademicScreen> {
         ]))),
       ],
       if(section=='Absensi'||section=='Nilai')...[
-        if(rows(section=='Absensi'?'attendance':'grades').isEmpty)AcademicEmpty(icon:section=='Absensi'?Icons.fact_check_outlined:Icons.insights_outlined,title:section=='Absensi'?'Belum ada catatan kehadiran':'Belum ada nilai',message:(teacher||(admin&&section=='Nilai'))?'Pilih kelas di bawah untuk mulai mencatat.':'Data tampil setelah dicatat oleh Dosen pengampu.'),
-        if(teacher)const Text('Absensi tersedia bagi pengampu, serta bagi Dosen pilihan setelah ACC peserta pada kelas terkait. Input nilai tetap khusus pengampu atau Admin.'),
+        if(!(section=='Absensi'&&(teacher||admin))&&rows(section=='Absensi'?'attendance':'grades').isEmpty)AcademicEmpty(icon:section=='Absensi'?Icons.fact_check_outlined:Icons.insights_outlined,title:section=='Absensi'?'Belum ada catatan kehadiran':'Belum ada nilai',message:(teacher||(admin&&section=='Nilai'))?'Pilih kelas di bawah untuk mulai mencatat.':'Data tampil setelah dicatat oleh Dosen pengampu.'),
+        if(teacher)Text(section=='Absensi'?'Peserta tampil langsung per kelas. Satu akun satu baris di tiap kelas; pilih Hadir, Izin, Sakit atau Alpha untuk tanggal yang dipilih.':'Input nilai tetap khusus Dosen pengampu atau Admin.'),
+        if(section=='Absensi'&&(teacher||admin))attendanceToolbar(),
+        if(section=='Absensi'&&(teacher||admin))for(final c in actionableClasses(true))attendanceClassCard(c),
         if(teacher&&actionableClasses(section=='Absensi').isEmpty)const Padding(padding:EdgeInsets.all(12),child:Text('Belum ada kelas yang dapat dicatat di menu ini. Untuk absensi, ACC permintaan Mahasiswa terlebih dahulu. Untuk nilai, Anda harus pengampu kelas.')),
         if(admin)Text(section=='Nilai'?'Admin memasukkan nilai berdasarkan penilaian dari Dosen. Pilih kelas dan Mahasiswa dengan KRS disetujui. Catat sumber nilai pada kolom catatan.':'Admin hanya memantau presensi. Kehadiran dicatat pengampu atau Dosen pilihan yang telah ACC peserta terkait.'),
-        if(teacher||(admin&&section=='Nilai'))for(final c in actionableClasses(section=='Absensi'))Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
+        if(section=='Nilai'&&(teacher||admin))for(final c in actionableClasses(section=='Absensi'))Card(child:Padding(padding:const EdgeInsets.all(12),child:Column(crossAxisAlignment:CrossAxisAlignment.start,children:[
           Text(classLabel(c),style:const TextStyle(fontWeight:FontWeight.bold)),
           Text('${rosterCount(c)} Mahasiswa dapat dipilih pada menu ini'),
           if(teacher&&c['teacher']!=actor['id'])const Text('Akses absensi dari ACC Anda • bukan pengampu kelas',style:TextStyle(fontSize:12,color:Color(0xff64748b))),
           FilledButton.icon(onPressed:busy?null:()=>classRoster(c,section=='Absensi'),icon:Icon(section=='Absensi'?Icons.fact_check:Icons.grading),label:Text(section=='Absensi'?'Catat absensi':admin?'Masukkan nilai dari Dosen':'Input / ubah nilai')),
         ]))),
-        for(final r in rows(section=='Absensi'?'attendance':'grades'))Card(child:ListTile(title:Text(user(r['student'])),subtitle:Text('${rows('classes').where((c)=>c['id']==r['class']).map((c)=>classLabel(c)).join()}\n${section=='Absensi'?'${r['date']} • ${r['status']}':'Nilai ${r['score']} ${r['letter']} • ${r['note']}'}'))),
+        if(section!='Absensi'||(!teacher&&!admin))for(final r in rows(section=='Absensi'?'attendance':'grades'))Card(child:ListTile(title:Text(user(r['student'])),subtitle:Text('${rows('classes').where((c)=>c['id']==r['class']).map((c)=>classLabel(c)).join()}\n${section=='Absensi'?'${r['date']} • ${r['status']}':'Nilai ${r['score']} ${r['letter']} • ${r['note']}'}'))),
         if(section=='Nilai')const Text('Nilai manual, tidak menghitung IPK otomatis. IPK diisi Admin/PA melalui profil.'),
       ],
       if(section=='Bimbingan')...[

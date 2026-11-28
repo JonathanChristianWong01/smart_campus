@@ -1,0 +1,2 @@
+-keep class id.campus.pustaka.PustakaAlarmReceiver { *; }
+-keep class id.campus.pustaka.PustakaBootReceiver { *; }

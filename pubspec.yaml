@@ -29,6 +29,17 @@ dependencies:
   record: 6.1.2
   path_provider: 2.1.5
   open_filex: 5.0.0
+  fllama:
+    path: vendor/fllama
+  read_pdf_text: 0.3.1
+  archive: ^4.7.1
+  xml: ^7.1.0
+  pustaka_notifications:
+    path: plugins/pustaka_notifications
+  campus_vision:
+    path: plugins/campus_vision
+  campus_speech:
+    path: plugins/campus_speech
 
 dev_dependencies:
   flutter_test:

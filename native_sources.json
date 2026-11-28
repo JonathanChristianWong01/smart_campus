@@ -1,0 +1,16 @@
+[
+  {
+    "repo": "llama.cpp",
+    "commit": "4762ad7316dcdec20016ab5985fb46a27902204d",
+    "folder": "llama",
+    "url": "https://codeload.github.com/ggml-org/llama.cpp/zip/4762ad7316dcdec20016ab5985fb46a27902204d",
+    "sha256": "4832501f61c82c88acce0222b19c754b3d58b69e0c082d511f6e201222a46083"
+  },
+  {
+    "repo": "whisper.cpp",
+    "commit": "a8d002cfd879315632a579e73f0148d06959de36",
+    "folder": "whisper",
+    "url": "https://codeload.github.com/ggml-org/whisper.cpp/zip/a8d002cfd879315632a579e73f0148d06959de36",
+    "sha256": "4f02191b61135324a80137e459cd239e037ef3852bad4e6a2ea69490f3d89490"
+  }
+]
