@@ -110,6 +110,47 @@ class AboutScreen extends StatelessWidget {
             ],
           ),
         ),
+        // Informasi pembaruan; identitas pembuat di atas tidak diubah.
+        const JudulBagian('Pembaruan Smart Campus', ikon: Icons.new_releases_outlined),
+        Container(
+          padding: const EdgeInsets.all(16),
+          decoration: BoxDecoration(
+            color: AppColors.white,
+            borderRadius: BorderRadius.circular(14),
+            border: Border.all(color: AppColors.line),
+          ),
+          child: const Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: <Widget>[
+              Text('Yang diperbarui', style: TextStyle(
+                color: AppColors.navy800, fontSize: 14, fontWeight: FontWeight.w800,
+              )),
+              SizedBox(height: 10),
+              Text(
+                '• Repositori web lebih ringkas: daftar 58 tautan portofolio pribadi dihapus. '
+                    'Tautan source proyek, pencarian GitHub publik, dan panduan tetap tersedia.\n\n'
+                    '• Referensi online: pilihan sumber Wikipedia, Wikibooks, Stack Overflow, '
+                    'MDN, cppreference, PHP Manual, dan Python Documentation sesuai topik. '
+                    'Ketersediaan sumber bergantung koneksi dan izin akses situs.\n\n'
+                    '• Mode online menampilkan cuplikan situs beserta tautan dan atribusi, '
+                    'tanpa menunggu generasi model lokal. Cuplikan bukan verifikasi fakta '
+                    'atau layanan pembuat program otomatis.\n\n'
+                    '• Pertanyaan bisa diedit langsung melalui ikon pensil pada balon pesan '
+                    'dan dikirim ulang. Editor dibuat kontras dengan tema biru dan emas.\n\n'
+                    '• Asisten Kampus mendukung alur pemrosesan lampiran lokal. '
+                    'Kemampuan PDF, foto, audio, dan cuplikan video bergantung jenis file, '
+                    'model, serta kemampuan perangkat; proses dapat gagal atau mencapai batas waktu.',
+                style: TextStyle(fontSize: 12.4, height: 1.6, color: AppColors.navy800),
+              ),
+              SizedBox(height: 12),
+              Text('Catatan: ringkasan ini menjelaskan fitur versi yang dipasang, bukan '
+                  'pemeriksaan pembaruan otomatis. Model AI tidak disertakan dalam source '
+                  'dan perlu diimpor terpisah. Hasil AI dan OCR perlu diperiksa kembali.',
+                style: TextStyle(fontSize: 11.5, height: 1.5, color: AppColors.muted),
+              ),
+            ],
+          ),
+        ),
         const JudulBagian('Ringkasan Kurikulum', ikon: Icons.school_outlined),
         TabelIdentitas(<List<String>>[
           <String>['Universitas', kUniversitas],

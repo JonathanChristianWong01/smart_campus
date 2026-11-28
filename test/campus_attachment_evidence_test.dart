@@ -145,8 +145,7 @@ void main() {
         .setMockMethodCallHandler(channel, (c) async {
       expect(c.method, 'ocrPdf');
       return {
-        'text':
-        '[OCR halaman 1]\nMateri kampus dari halaman scan yang jelas.',
+        'text': '[OCR halaman 1]\nMateri kampus dari halaman scan yang jelas.',
         'scope': 'OCR hanya halaman awal',
       };
     });

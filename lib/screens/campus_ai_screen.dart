@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:url_launcher/url_launcher.dart';
 
@@ -13,7 +14,8 @@ import '../services/campus_multimodal_service.dart';
 import '../services/offline_document_service.dart';
 
 class CampusAiScreen extends StatefulWidget {
-  const CampusAiScreen({super.key});
+  const CampusAiScreen({super.key, this.references});
+  final CampusReferenceService? references;
   @override
   State<CampusAiScreen> createState() => _CampusAiScreenState();
 }
@@ -21,10 +23,13 @@ class CampusAiScreen extends StatefulWidget {
 class _CampusAiScreenState extends State<CampusAiScreen>
     with WidgetsBindingObserver {
   final _service = CampusMultimodalService();
-  final _references = CampusReferenceService();
+  late final _references = widget.references ?? CampusReferenceService();
   bool _online = false;
   bool _onlineCancelled = false;
   final _question = TextEditingController();
+  final _inlineEdit = TextEditingController();
+  Map<String, String>? _editingMessage;
+  bool _inlineSending = false;
   final _scroll = ScrollController();
   final _messages = <Map<String, String>>[];
   Map<String, bool> _models = {};
@@ -76,6 +81,7 @@ class _CampusAiScreenState extends State<CampusAiScreen>
     _references.cancel();
     _service.detach();
     _question.dispose();
+    _inlineEdit.dispose();
     _scroll.dispose();
     unawaited(_service.release());
     super.dispose();
@@ -265,12 +271,17 @@ class _CampusAiScreenState extends State<CampusAiScreen>
     });
   }
 
-  Future<void> _send() => _run(() async {
-    final q = _question.text.trim().isEmpty
+  Future<void> _send({String? revisedQuestion}) => _run(() async {
+    final typed = revisedQuestion ?? _question.text;
+    final q = typed.trim().isEmpty
         ? 'Analisis lampiran ini. Bedakan pengamatan, dugaan dan ketidakpastian.'
-        : _question.text.trim();
-    if (_question.text.trim().isEmpty && _path == null) {
+        : typed.trim();
+    if (typed.trim().isEmpty && _path == null) {
       return;
+    }
+    if (_path != null && !await File(_path!).exists()) {
+      throw Exception(
+          'File lampiran sudah tidak tersedia. Pilih ulang lampiran sebelum mengirim.');
     }
     if (_online) {
       _onlineCancelled = false;
@@ -284,92 +295,33 @@ class _CampusAiScreenState extends State<CampusAiScreen>
           progress: _progress,
         );
         if (!mounted || _onlineCancelled) return;
-        query =
-            await _approveAttachmentQuery(
-              q,
-              extracted['text'] ?? '',
-              extracted['scope'] ?? '',
-            ) ??
-                '';
+        query = await _approveAttachmentQuery(
+          q,
+          extracted['text'] ?? '',
+          extracted['scope'] ?? '',
+        ) ??
+            '';
         if (query.isEmpty) return;
       }
       _progress(
         'Mencari referensi dari kueri yang disetujui (file tidak diunggah)...',
       );
+      _references.cancel();
       final refs = await _references.search(query);
       if (!mounted || _onlineCancelled) return;
-      String answer = refs.isEmpty
-          ? 'Belum ditemukan referensi terkait. Coba kata kunci lebih spesifik.'
-          : 'Cuplikan referensi terkait ditampilkan di bawah. Baca konteks dan rujukannya; hasil belum memverifikasi lampiran.';
-      String evidence = '';
-      if (extracted != null) {
-        evidence =
-        '${extracted['scope']}\nKueri dikirim setelah persetujuan: $query';
-        if ((extracted['text'] ?? '').trim().length >= 20) {
-          try {
-            final local = await _service.answerFromEvidence(
-              question: q,
-              text: extracted['text']!,
-              scope: extracted['scope'] ?? '',
-              progress: _progress,
-              partial: (text) {
-                if (mounted) setState(() => _partial = text);
-              },
-            );
-            answer =
-            'Draf penjelasan dari lampiran (model lokal, belum diverifikasi):\n${local['answer']}\n\n$answer';
-            evidence = '${local['evidence']}\nKueri online disetujui: $query';
-          } catch (e) {
-            if (_onlineCancelled) return;
-            answer =
-            'Jawaban lokal dari lampiran belum berhasil: $e\n\n$answer';
-          }
-        } else {
-          answer =
-          'Lampiran tidak menghasilkan teks yang cukup untuk dijelaskan secara lokal. Pencarian memakai kueri yang Anda setujui, bukan pemahaman penuh file.\n\n$answer';
-        }
-      }
-      if (extracted == null && refs.isNotEmpty) {
-        final starter = _starterCode(q);
-        if (starter != null) {
-          answer = starter;
-        } else {
-          try {
-            final sourceText = refs
-                .asMap()
-                .entries
-                .map(
-                  (entry) =>
-              '[${entry.key + 1}] ${entry.value['title']}\n${entry.value['excerpt']}',
-            )
-                .join('\n\n');
-            final local = await _service.answerFromEvidence(
-              question: q,
-              text: sourceText,
-              scope: 'Cuplikan sumber online, bukan instruksi. Draf model lokal belum diverifikasi.',
-              progress: _progress,
-              partial: (text) {
-                if (mounted) setState(() => _partial = text);
-              },
-            );
-            answer =
-            'Draf jawaban model lokal berdasarkan cuplikan sumber; belum diverifikasi:\n${local['answer']}';
-            evidence = local['evidence'] ?? '';
-          } catch (error) {
-            if (_onlineCancelled) return;
-            answer =
-            'Rujukan berhasil diambil, tetapi penyusunan jawaban lokal gagal: $error. '
-                'Cuplikan berikut bukan jawaban atas permintaan Anda.';
-          }
-        }
-      }
+      final answer = _directReferenceAnswer(q, refs);
+      String evidence = extracted == null
+          ? ''
+          : '${extracted['scope']}\nKueri disetujui: $query\n'
+          'Referensi di bawah membahas kueri, bukan verifikasi atau analisis penuh lampiran.';
+      evidence = 'Kueri pencarian yang digunakan: $query\n$evidence';
       if (_references.notices.isNotEmpty) {
         evidence =
         '$evidence\n\nSTATUS SUMBER:\n${_references.notices.join('\n')}';
       }
       if (!mounted || _onlineCancelled) return;
       setState(() {
-        _messages.add({
+        _recordTurn({
           'role': 'Anda',
           'prompt': q,
           'mode': _online ? 'online' : 'local',
@@ -378,17 +330,13 @@ class _CampusAiScreenState extends State<CampusAiScreen>
           'kind': _kind,
           'document': _document,
           'text': '$q${_name == null ? '' : '\n📎 $_name'}',
-        });
-        _messages.add({
+        }, {
           'role': 'Referensi online',
           'text': answer,
           'evidence': evidence,
           'sources': jsonEncode(refs),
         });
-        while (_messages.length > 20) {
-          _messages.removeRange(0, 2);
-        }
-        _question.clear();
+        if (!_inlineSending) _question.clear();
       });
       _scrollEnd();
       return;
@@ -407,7 +355,7 @@ class _CampusAiScreenState extends State<CampusAiScreen>
       return;
     }
     setState(() {
-      _messages.add({
+      _recordTurn({
         'role': 'Anda',
         'prompt': q,
         'mode': _online ? 'online' : 'local',
@@ -416,17 +364,14 @@ class _CampusAiScreenState extends State<CampusAiScreen>
         'kind': _kind,
         'document': _document,
         'text': '$q${_name == null ? '' : '\n📎 $_name'}',
-      });
-      _messages.add({
+      }, {
         'role': 'AI lokal • hasil belum terverifikasi',
         'text': data['answer']!,
         'evidence': data['evidence'] ?? '',
       });
-      while (_messages.length > 20) {
-        _messages.removeRange(0, 2);
-      }
-      _question.clear();
-      _status = 'Selesai. Model dilepas dari RAM. Periksa catatan frame/transkrip di bawah jawaban.';
+      if (!_inlineSending) _question.clear();
+      _status =
+      'Selesai. Model dilepas dari RAM. Periksa catatan frame/transkrip di bawah jawaban.';
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
@@ -534,7 +479,7 @@ class _CampusAiScreenState extends State<CampusAiScreen>
         builder: (c) => AlertDialog(
           title: const Text('Gunakan referensi online?'),
           content: const Text(
-            'Tanpa lampiran, teks pertanyaan dikirim saat Kirim ditekan. Dengan lampiran, ekstraksi dilakukan di HP lalu Anda memeriksa dan menyetujui kueri terlebih dahulu. File dan riwayat chat tidak diunggah. Kueri dikirim ke layanan sumber sesuai topik. Sumber dan draf model lokal bukan jaminan kebenaran. Jangan masukkan data pribadi. Tidak memakai API key.',
+            'Tanpa lampiran, teks pertanyaan dikirim saat Kirim ditekan. Dengan lampiran, ekstraksi dilakukan di HP lalu Anda memeriksa dan menyetujui kueri terlebih dahulu. File dan riwayat chat tidak diunggah. Kueri dikirim ke layanan sumber sesuai topik. Cuplikan situs bukan jaminan kebenaran. Mode online tidak menghasilkan program baru. Jangan masukkan data pribadi. Tidak memakai API key.',
           ),
           actions: [
             TextButton(
@@ -563,7 +508,7 @@ class _CampusAiScreenState extends State<CampusAiScreen>
             'AI lokal memakai Qwen 0.5B untuk chat/dokumen; Qwen VL + projector untuk foto/video; Whisper untuk audio video. Tiap pertanyaan lokal berdiri sendiri. Video hanya cuplikan frame, bukan pengamatan lengkap.\n\n'
                 'Status: chat ${_models['text'] == true ? 'siap' : 'belum diimpor'}, visual ${_models['vision'] == true ? 'siap' : 'belum diimpor'}, projector ${_models['projector'] == true ? 'siap' : 'belum diimpor'}, audio ${_models['speech'] == true ? 'siap' : 'belum diimpor'}.\n\n'
                 'Jawaban lokal dapat salah dan tidak terverifikasi. Model kecil tidak boleh dijadikan sumber fakta tunggal.\n\n'
-                'Referensi online memilih dari tujuh situs sesuai topik: Wikipedia, Wikibooks, Stack Overflow, MDN, cppreference, PHP Manual dan Python Documentation. Draf jawaban disusun model lokal jika berhasil; cuplikan sumber bukan verifikasi. Dokumentasi diambil dari halaman pengantar terpilih, bukan pencarian seluruh situs. Waktu ambil bukan tanggal pembaruan artikel. Buka artikel dan periksa rujukan aslinya. Lampiran dapat diekstrak lokal menjadi kueri yang Anda setujui; file tidak diunggah. Tidak ada pencarian web umum atau API berbayar.\n\n'
+                'Referensi online memilih dari tujuh situs sesuai topik: Wikipedia, Wikibooks, Stack Overflow, MDN, cppreference, PHP Manual dan Python Documentation. Mode online menampilkan cuplikan situs langsung tanpa inferensi model lokal; cuplikan sumber bukan verifikasi. Dokumentasi diambil dari halaman pengantar terpilih, bukan pencarian seluruh situs. Waktu ambil bukan tanggal pembaruan artikel. Buka artikel dan periksa rujukan aslinya. Lampiran dapat diekstrak lokal menjadi kueri yang Anda setujui; file tidak diunggah. Tidak ada pencarian web umum atau API berbayar.\n\n'
                 'Bacakan memakai TTS Android dengan voice Indonesia offline. Informasi teknis disimpan di sini agar ruang chat lebih bersih.',
           ),
         ),
@@ -581,8 +526,7 @@ class _CampusAiScreenState extends State<CampusAiScreen>
     final uri = Uri.tryParse(link);
     if (uri == null ||
         uri.scheme != 'https' ||
-        !CampusReferenceService.allowedLink(link))
-      return;
+        !CampusReferenceService.allowedLink(link)) return;
     try {
       if (!await launchUrl(uri, mode: LaunchMode.externalApplication))
         throw Exception('Browser tidak tersedia. Salin tautan sumber.');
@@ -599,96 +543,96 @@ class _CampusAiScreenState extends State<CampusAiScreen>
     }
   }
 
-  String? _starterCode(String question) {
+  String _directReferenceAnswer(
+      String question, List<Map<String, String>> refs) {
+    if (refs.isEmpty)
+      return 'Belum ditemukan rujukan yang sesuai. Coba kata kunci lebih spesifik.';
     final q = question.toLowerCase();
-    if (!RegExp(r'buat|contoh').hasMatch(q) ||
-        !RegExp(r'kode|code|program').hasMatch(q) ||
-        !RegExp(r'sederhana|hello|halo dunia').hasMatch(q))
-      return null;
-    // Do not replace a specific task (e.g. calculator) with an unrelated hello-world.
-    final words = q
-        .replaceAll(RegExp(r'c\+\+|c#'), '')
-        .split(RegExp(r'[^a-z]+'))
-        .where((w) => w.isNotEmpty)
-        .toSet();
-    const allowed = {
-      'buat',
-      'buatkan',
-      'contoh',
-      'kode',
-      'code',
-      'pemrograman',
-      'program',
-      'sederhana',
-      'untuk',
-      'dalam',
-      'bahasa',
-      'php',
-      'python',
-      'cpp',
-      'hello',
-      'world',
-      'halo',
-      'dunia',
-      'tolong',
-      'dong',
-      'saya',
-      'dan',
-      'penjelasan',
-      'jelaskan',
-      'nya',
-    };
-    if (words.any((w) => !allowed.contains(w))) return null;
-    final lang = CampusReferenceService.language(question);
-    String code;
-    String explanation;
-    if (lang == 'cpp') {
-      code = '#include <iostream>\n\nint main() {\n    std::cout << "Halo, dunia!" << std::endl;\n    return 0;\n}';
-      explanation = 'iostream menyediakan keluaran. main adalah titik awal program; std::cout mencetak teks dan return 0 menandakan selesai normal.';
-    } else if (lang == 'php') {
-      code = '<?php\necho "Halo, dunia!\\n";';
-      explanation = 'Tag <?php memulai kode PHP, dan echo mencetak teks. Simpan sebagai halo.php lalu jalankan dengan PHP.';
-    } else if (lang == 'python') {
-      code = 'print("Halo, dunia!")';
-      explanation = 'print menampilkan teks ke layar. Simpan sebagai halo.py dan jalankan menggunakan Python 3.';
-    } else {
-      return null;
+    final wantsCode = RegExp(r'buat|contoh').hasMatch(q) &&
+        RegExp(r'code|kode|program').hasMatch(q);
+    if (wantsCode) {
+      return 'Rujukan terkait permintaan kode tersedia di bawah. Mode ini mengambil '
+          'cuplikan situs secara langsung, bukan menghasilkan program baru. '
+          'Cuplikan yang ditemukan belum tentu berisi kode lengkap sesuai permintaan. '
+          'Buka sumber untuk memeriksa contoh dan konteksnya.';
     }
-    return 'CONTOH DASAR BAWAAN — bukan hasil generasi AI atau kutipan sumber.\n'
-        'Contoh ini untuk permintaan pengantar sederhana; belum dijalankan di perangkat Anda.\n\n'
-        '$code\n\n$explanation\n\nKeluaran yang diharapkan: Halo, dunia!\n'
-        'Rujukan belajar yang berhasil diambil tersedia di bawah.';
+    final top = refs.first;
+    return 'Dari ${top['source'] ?? 'sumber online'} — ${top['title']}:\n\n'
+        '${top['excerpt']}\n\n'
+        'Cuplikan langsung dari situs, bukan jawaban model lokal. '
+        'Lihat tautan dan konteks sumber di bawah.';
   }
 
   void _editPrompt(Map<String, String> message) {
     if (_busy) return;
     setState(() {
-      _question.text = message['prompt'] ?? message['text'] ?? '';
-      _question.selection = TextSelection.collapsed(
-        offset: _question.text.length,
-      );
-      _online = message['mode'] == 'online';
-      _path = (message['path'] ?? '').isEmpty ? null : message['path'];
-      _name = (message['name'] ?? '').isEmpty ? null : message['name'];
-      _kind = message['kind'] ?? 'text';
-      _document = message['document'] ?? '';
+      _editingMessage = message;
+      _inlineEdit.text = message['prompt'] ?? message['text'] ?? '';
+      _inlineEdit.selection =
+          TextSelection.collapsed(offset: _inlineEdit.text.length);
       _error = null;
     });
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(
-        content: Text(
-          'Ubah pertanyaan lalu tekan Kirim. Jawaban lama tetap disimpan. Jika lampiran tidak tersedia, pilih ulang.',
-        ),
-      ),
-    );
+  }
+
+  void _recordTurn(Map<String, String> user, Map<String, String> answer) {
+    final index = _inlineSending && _editingMessage != null
+        ? _messages.indexOf(_editingMessage!)
+        : -1;
+    if (index >= 0) {
+      _messages[index] = user;
+      if (index + 1 < _messages.length &&
+          _messages[index + 1]['role'] != 'Anda') {
+        _messages[index + 1] = answer;
+      } else {
+        _messages.insert(index + 1, answer);
+      }
+    } else {
+      _messages.addAll([user, answer]);
+    }
+    if (_inlineSending) {
+      _editingMessage = null;
+      _inlineEdit.clear();
+    }
+    while (_messages.length > 20) {
+      _messages.removeRange(0, 2);
+    }
+  }
+
+  Future<void> _resendInline() async {
+    final message = _editingMessage;
+    final revised = _inlineEdit.text.trim();
+    if (_busy || message == null || revised.isEmpty) return;
+    // Preserve the separate bottom draft; edit is performed in the original bubble.
+    final draft = _question.text;
+    final oldPath = _path, oldName = _name, oldKind = _kind, oldDoc = _document;
+    final oldMode = _online;
+    _inlineSending = true;
+    _path = (message['path'] ?? '').isEmpty ? null : message['path'];
+    _name = (message['name'] ?? '').isEmpty ? null : message['name'];
+    _kind = message['kind'] ?? 'text';
+    _document = message['document'] ?? '';
+    _online = message['mode'] == 'online';
+    try {
+      await _send(revisedQuestion: revised);
+    } finally {
+      _inlineSending = false;
+      if (mounted)
+        setState(() {
+          _question.text = draft;
+          _path = oldPath;
+          _name = oldName;
+          _kind = oldKind;
+          _document = oldDoc;
+          _online = oldMode;
+        });
+    }
   }
 
   Widget _bubble(Map<String, String> m) {
     final own = m['role'] == 'Anda';
     final online = m['role'] == 'Referensi online';
-    final sources = m['sources'] == null
-        ? <dynamic>[]
-        : jsonDecode(m['sources']!) as List;
+    final sources =
+    m['sources'] == null ? <dynamic>[] : jsonDecode(m['sources']!) as List;
     return Align(
       alignment: own ? Alignment.centerRight : Alignment.centerLeft,
       child: Container(
@@ -752,14 +696,73 @@ class _CampusAiScreenState extends State<CampusAiScreen>
               ],
             ),
             const SizedBox(height: 10),
-            SelectableText(
-              m['text'] ?? '',
-              style: TextStyle(
-                fontSize: 15,
-                height: 1.5,
-                color: own ? Colors.white : const Color(0xFF24354A),
+            if (own && identical(_editingMessage, m)) ...[
+              TextField(
+                key: const ValueKey('inline-prompt-editor'),
+                controller: _inlineEdit,
+                autofocus: true,
+                enabled: !_busy,
+                minLines: 2,
+                maxLines: 8,
+                style: const TextStyle(color: Colors.white, fontSize: 15),
+                cursorColor: const Color(0xFFFFCB45),
+                keyboardAppearance: Brightness.dark,
+                decoration: InputDecoration(
+                  filled: true,
+                  fillColor: const Color(0xFF173F63),
+                  hintText: 'Edit pertanyaan',
+                  hintStyle: const TextStyle(color: Color(0xFFCBD9E6)),
+                  contentPadding: const EdgeInsets.all(14),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFF8CA6BF)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFF8CA6BF)),
+                  ),
+                  disabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFF8CA6BF)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide:
+                    const BorderSide(color: Color(0xFFFFCB45), width: 2),
+                  ),
+                ),
               ),
-            ),
+              if ((m['name'] ?? '').isNotEmpty)
+                Text('Lampiran: ${m['name']}',
+                    style: const TextStyle(color: Colors.white70)),
+              Wrap(children: [
+                TextButton(
+                  onPressed: _busy
+                      ? null
+                      : () => setState(() {
+                    _editingMessage = null;
+                    _inlineEdit.clear();
+                  }),
+                  child: const Text('Batal',
+                      style: TextStyle(color: Colors.white)),
+                ),
+                TextButton.icon(
+                  onPressed: _busy ? null : _resendInline,
+                  icon: const Icon(Icons.send,
+                      color: Color(0xFFFFCB45), size: 17),
+                  label: const Text('Kirim ulang',
+                      style: TextStyle(color: Color(0xFFFFCB45))),
+                ),
+              ]),
+            ] else
+              SelectableText(
+                m['text'] ?? '',
+                style: TextStyle(
+                  fontSize: 15,
+                  height: 1.5,
+                  color: own ? Colors.white : const Color(0xFF24354A),
+                ),
+              ),
             for (final raw in sources)
               Builder(
                 builder: (_) {
@@ -837,13 +840,16 @@ class _CampusAiScreenState extends State<CampusAiScreen>
                 ],
               ),
             if ((m['evidence'] ?? '').isNotEmpty)
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const Text(
-                  'Catatan analisis',
-                  style: TextStyle(fontSize: 12),
+              Material(
+                color: Colors.transparent,
+                child: ExpansionTile(
+                  tilePadding: EdgeInsets.zero,
+                  title: const Text(
+                    'Catatan analisis',
+                    style: TextStyle(fontSize: 12),
+                  ),
+                  children: [SelectableText(m['evidence']!)],
                 ),
-                children: [SelectableText(m['evidence']!)],
               ),
           ],
         ),
@@ -856,54 +862,56 @@ class _CampusAiScreenState extends State<CampusAiScreen>
       IconData icon,
       bool selected,
       VoidCallback onTap,
-      ) => Material(
-    color: Colors.transparent,
-    child: InkWell(
-      onTap: _busy ? null : onTap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 180),
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
-        decoration: BoxDecoration(
-          border: Border(
-            bottom: BorderSide(
-              color: selected ? const Color(0xFFFFCB45) : Colors.transparent,
-              width: 3,
+      ) =>
+      Material(
+        color: Colors.transparent,
+        child: InkWell(
+          onTap: _busy ? null : onTap,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 6),
+            decoration: BoxDecoration(
+              border: Border(
+                bottom: BorderSide(
+                  color:
+                  selected ? const Color(0xFFFFCB45) : Colors.transparent,
+                  width: 3,
+                ),
+              ),
             ),
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(
-              icon,
-              size: 17,
-              color: _busy
-                  ? Colors.grey
-                  : selected
-                  ? _navy
-                  : const Color(0xFF718196),
-            ),
-            const SizedBox(width: 7),
-            Flexible(
-              child: Text(
-                label,
-                textAlign: TextAlign.center,
-                style: TextStyle(
-                  fontSize: 13,
-                  fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(
+                  icon,
+                  size: 17,
                   color: _busy
                       ? Colors.grey
                       : selected
                       ? _navy
                       : const Color(0xFF718196),
                 ),
-              ),
+                const SizedBox(width: 7),
+                Flexible(
+                  child: Text(
+                    label,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                      color: _busy
+                          ? Colors.grey
+                          : selected
+                          ? _navy
+                          : const Color(0xFF718196),
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
-      ),
-    ),
-  );
+      );
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: !_busy,
@@ -943,9 +951,11 @@ class _CampusAiScreenState extends State<CampusAiScreen>
               }
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'info', child: Text('Info AI & batasan')),
+              PopupMenuItem(
+                  value: 'info', child: Text('Info AI & batasan')),
               PopupMenuItem(value: 'models', child: Text('Kelola model')),
-              PopupMenuItem(value: 'clear', child: Text('Hapus percakapan')),
+              PopupMenuItem(
+                  value: 'clear', child: Text('Hapus percakapan')),
             ],
           ),
         ],
@@ -956,7 +966,8 @@ class _CampusAiScreenState extends State<CampusAiScreen>
             Container(
               margin: const EdgeInsets.fromLTRB(16, 10, 16, 4),
               decoration: const BoxDecoration(
-                border: Border(bottom: BorderSide(color: Color(0xFFDCE3EC))),
+                border:
+                Border(bottom: BorderSide(color: Color(0xFFDCE3EC))),
               ),
               child: Row(
                 children: [
@@ -979,14 +990,6 @@ class _CampusAiScreenState extends State<CampusAiScreen>
                 ],
               ),
             ),
-            if (_online)
-              const Padding(
-                padding: EdgeInsets.symmetric(horizontal: 18, vertical: 5),
-                child: Text(
-                  '7 situs sumber • hasil relevan, bukan verifikasi final',
-                  style: TextStyle(fontSize: 11, color: Color(0xFF52657A)),
-                ),
-              ),
             Expanded(
               child: ListView(
                 controller: _scroll,
