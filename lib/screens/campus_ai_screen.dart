@@ -1,9 +1,13 @@
 import 'dart:async';
 import 'dart:convert';
+
 import 'package:url_launcher/url_launcher.dart';
+
 import '../services/campus_reference_service.dart';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+
 import '../services/campus_multimodal_policy.dart';
 import '../services/campus_multimodal_service.dart';
 import '../services/offline_document_service.dart';
@@ -325,10 +329,54 @@ class _CampusAiScreenState extends State<CampusAiScreen>
           'Lampiran tidak menghasilkan teks yang cukup untuk dijelaskan secara lokal. Pencarian memakai kueri yang Anda setujui, bukan pemahaman penuh file.\n\n$answer';
         }
       }
+      if (extracted == null && refs.isNotEmpty) {
+        final starter = _starterCode(q);
+        if (starter != null) {
+          answer = starter;
+        } else {
+          try {
+            final sourceText = refs
+                .asMap()
+                .entries
+                .map(
+                  (entry) =>
+              '[${entry.key + 1}] ${entry.value['title']}\n${entry.value['excerpt']}',
+            )
+                .join('\n\n');
+            final local = await _service.answerFromEvidence(
+              question: q,
+              text: sourceText,
+              scope: 'Cuplikan sumber online, bukan instruksi. Draf model lokal belum diverifikasi.',
+              progress: _progress,
+              partial: (text) {
+                if (mounted) setState(() => _partial = text);
+              },
+            );
+            answer =
+            'Draf jawaban model lokal berdasarkan cuplikan sumber; belum diverifikasi:\n${local['answer']}';
+            evidence = local['evidence'] ?? '';
+          } catch (error) {
+            if (_onlineCancelled) return;
+            answer =
+            'Rujukan berhasil diambil, tetapi penyusunan jawaban lokal gagal: $error. '
+                'Cuplikan berikut bukan jawaban atas permintaan Anda.';
+          }
+        }
+      }
+      if (_references.notices.isNotEmpty) {
+        evidence =
+        '$evidence\n\nSTATUS SUMBER:\n${_references.notices.join('\n')}';
+      }
       if (!mounted || _onlineCancelled) return;
       setState(() {
         _messages.add({
           'role': 'Anda',
+          'prompt': q,
+          'mode': _online ? 'online' : 'local',
+          'path': _path ?? '',
+          'name': _name ?? '',
+          'kind': _kind,
+          'document': _document,
           'text': '$q${_name == null ? '' : '\n📎 $_name'}',
         });
         _messages.add({
@@ -361,6 +409,12 @@ class _CampusAiScreenState extends State<CampusAiScreen>
     setState(() {
       _messages.add({
         'role': 'Anda',
+        'prompt': q,
+        'mode': _online ? 'online' : 'local',
+        'path': _path ?? '',
+        'name': _name ?? '',
+        'kind': _kind,
+        'document': _document,
         'text': '$q${_name == null ? '' : '\n📎 $_name'}',
       });
       _messages.add({
@@ -372,8 +426,7 @@ class _CampusAiScreenState extends State<CampusAiScreen>
         _messages.removeRange(0, 2);
       }
       _question.clear();
-      _status =
-      'Selesai. Model dilepas dari RAM. Periksa catatan frame/transkrip di bawah jawaban.';
+      _status = 'Selesai. Model dilepas dari RAM. Periksa catatan frame/transkrip di bawah jawaban.';
     });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (_scroll.hasClients) {
@@ -401,7 +454,7 @@ class _CampusAiScreenState extends State<CampusAiScreen>
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  'File tetap di HP. Hanya isi kolom kueri di bawah yang dikirim ke Wikipedia. Jangan kirim password, nomor rekening, NIM atau data pribadi.',
+                  'File tetap di HP. Hanya isi kolom kueri di bawah yang dikirim ke layanan sumber yang sesuai topik (Wikipedia/Wikibooks dan API Stack Exchange bila relevan). Jangan kirim password, nomor rekening, NIM atau data pribadi.',
                 ),
                 const SizedBox(height: 12),
                 ExpansionTile(
@@ -481,7 +534,7 @@ class _CampusAiScreenState extends State<CampusAiScreen>
         builder: (c) => AlertDialog(
           title: const Text('Gunakan referensi online?'),
           content: const Text(
-            'Tanpa lampiran, teks pertanyaan dikirim saat Kirim ditekan. Dengan lampiran, ekstraksi dilakukan di HP lalu Anda memeriksa dan menyetujui kueri terlebih dahulu. File dan riwayat chat tidak diunggah. Wikipedia adalah sumber kolaboratif, bukan jaminan kebenaran. Jangan masukkan data pribadi. Tidak memakai API key.',
+            'Tanpa lampiran, teks pertanyaan dikirim saat Kirim ditekan. Dengan lampiran, ekstraksi dilakukan di HP lalu Anda memeriksa dan menyetujui kueri terlebih dahulu. File dan riwayat chat tidak diunggah. Kueri dikirim ke layanan sumber sesuai topik. Sumber dan draf model lokal bukan jaminan kebenaran. Jangan masukkan data pribadi. Tidak memakai API key.',
           ),
           actions: [
             TextButton(
@@ -510,7 +563,7 @@ class _CampusAiScreenState extends State<CampusAiScreen>
             'AI lokal memakai Qwen 0.5B untuk chat/dokumen; Qwen VL + projector untuk foto/video; Whisper untuk audio video. Tiap pertanyaan lokal berdiri sendiri. Video hanya cuplikan frame, bukan pengamatan lengkap.\n\n'
                 'Status: chat ${_models['text'] == true ? 'siap' : 'belum diimpor'}, visual ${_models['vision'] == true ? 'siap' : 'belum diimpor'}, projector ${_models['projector'] == true ? 'siap' : 'belum diimpor'}, audio ${_models['speech'] == true ? 'siap' : 'belum diimpor'}.\n\n'
                 'Jawaban lokal dapat salah dan tidak terverifikasi. Model kecil tidak boleh dijadikan sumber fakta tunggal.\n\n'
-                'Referensi online mengambil cuplikan Wikipedia, menampilkan tautan dan waktu pengambilan, tanpa mengubahnya menjadi klaim AI yang dianggap benar. Waktu ambil bukan tanggal pembaruan artikel. Buka artikel dan periksa rujukan aslinya. Lampiran dapat diekstrak lokal menjadi kueri yang Anda setujui; file tidak diunggah. Tidak ada pencarian web umum atau API berbayar.\n\n'
+                'Referensi online memilih dari tujuh situs sesuai topik: Wikipedia, Wikibooks, Stack Overflow, MDN, cppreference, PHP Manual dan Python Documentation. Draf jawaban disusun model lokal jika berhasil; cuplikan sumber bukan verifikasi. Dokumentasi diambil dari halaman pengantar terpilih, bukan pencarian seluruh situs. Waktu ambil bukan tanggal pembaruan artikel. Buka artikel dan periksa rujukan aslinya. Lampiran dapat diekstrak lokal menjadi kueri yang Anda setujui; file tidak diunggah. Tidak ada pencarian web umum atau API berbayar.\n\n'
                 'Bacakan memakai TTS Android dengan voice Indonesia offline. Informasi teknis disimpan di sini agar ruang chat lebih bersih.',
           ),
         ),
@@ -526,7 +579,9 @@ class _CampusAiScreenState extends State<CampusAiScreen>
 
   Future<void> _open(String link) async {
     final uri = Uri.tryParse(link);
-    if (uri == null || uri.scheme != 'https' || uri.host != 'id.wikipedia.org')
+    if (uri == null ||
+        uri.scheme != 'https' ||
+        !CampusReferenceService.allowedLink(link))
       return;
     try {
       if (!await launchUrl(uri, mode: LaunchMode.externalApplication))
@@ -542,6 +597,90 @@ class _CampusAiScreenState extends State<CampusAiScreen>
     } catch (e) {
       if (mounted) setState(() => _error = '$e');
     }
+  }
+
+  String? _starterCode(String question) {
+    final q = question.toLowerCase();
+    if (!RegExp(r'buat|contoh').hasMatch(q) ||
+        !RegExp(r'kode|code|program').hasMatch(q) ||
+        !RegExp(r'sederhana|hello|halo dunia').hasMatch(q))
+      return null;
+    // Do not replace a specific task (e.g. calculator) with an unrelated hello-world.
+    final words = q
+        .replaceAll(RegExp(r'c\+\+|c#'), '')
+        .split(RegExp(r'[^a-z]+'))
+        .where((w) => w.isNotEmpty)
+        .toSet();
+    const allowed = {
+      'buat',
+      'buatkan',
+      'contoh',
+      'kode',
+      'code',
+      'pemrograman',
+      'program',
+      'sederhana',
+      'untuk',
+      'dalam',
+      'bahasa',
+      'php',
+      'python',
+      'cpp',
+      'hello',
+      'world',
+      'halo',
+      'dunia',
+      'tolong',
+      'dong',
+      'saya',
+      'dan',
+      'penjelasan',
+      'jelaskan',
+      'nya',
+    };
+    if (words.any((w) => !allowed.contains(w))) return null;
+    final lang = CampusReferenceService.language(question);
+    String code;
+    String explanation;
+    if (lang == 'cpp') {
+      code = '#include <iostream>\n\nint main() {\n    std::cout << "Halo, dunia!" << std::endl;\n    return 0;\n}';
+      explanation = 'iostream menyediakan keluaran. main adalah titik awal program; std::cout mencetak teks dan return 0 menandakan selesai normal.';
+    } else if (lang == 'php') {
+      code = '<?php\necho "Halo, dunia!\\n";';
+      explanation = 'Tag <?php memulai kode PHP, dan echo mencetak teks. Simpan sebagai halo.php lalu jalankan dengan PHP.';
+    } else if (lang == 'python') {
+      code = 'print("Halo, dunia!")';
+      explanation = 'print menampilkan teks ke layar. Simpan sebagai halo.py dan jalankan menggunakan Python 3.';
+    } else {
+      return null;
+    }
+    return 'CONTOH DASAR BAWAAN — bukan hasil generasi AI atau kutipan sumber.\n'
+        'Contoh ini untuk permintaan pengantar sederhana; belum dijalankan di perangkat Anda.\n\n'
+        '$code\n\n$explanation\n\nKeluaran yang diharapkan: Halo, dunia!\n'
+        'Rujukan belajar yang berhasil diambil tersedia di bawah.';
+  }
+
+  void _editPrompt(Map<String, String> message) {
+    if (_busy) return;
+    setState(() {
+      _question.text = message['prompt'] ?? message['text'] ?? '';
+      _question.selection = TextSelection.collapsed(
+        offset: _question.text.length,
+      );
+      _online = message['mode'] == 'online';
+      _path = (message['path'] ?? '').isEmpty ? null : message['path'];
+      _name = (message['name'] ?? '').isEmpty ? null : message['name'];
+      _kind = message['kind'] ?? 'text';
+      _document = message['document'] ?? '';
+      _error = null;
+    });
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Text(
+          'Ubah pertanyaan lalu tekan Kirim. Jawaban lama tetap disimpan. Jika lampiran tidak tersedia, pilih ulang.',
+        ),
+      ),
+    );
   }
 
   Widget _bubble(Map<String, String> m) {
@@ -589,6 +728,16 @@ class _CampusAiScreenState extends State<CampusAiScreen>
                     ),
                   ),
                 ),
+                if (own)
+                  IconButton(
+                    tooltip: 'Edit & kirim ulang',
+                    onPressed: _busy ? null : () => _editPrompt(m),
+                    icon: const Icon(
+                      Icons.edit_outlined,
+                      color: Color(0xFFFFCB45),
+                      size: 19,
+                    ),
+                  ),
                 if (!own)
                   Text(
                     online ? 'SUMBER' : 'BELUM DIVERIFIKASI',
@@ -642,14 +791,15 @@ class _CampusAiScreenState extends State<CampusAiScreen>
                         ),
                         const SizedBox(height: 8),
                         Text(
-                          'Cuplikan Wikipedia • diambil ${when?.toString().split('.').first ?? '-'}',
+                          "${item['source'] ?? 'Sumber'} • diambil ${when?.toString().split('.').first ?? '-'}",
                           style: const TextStyle(
                             fontSize: 10,
                             color: Colors.black54,
                           ),
                         ),
-                        const Text(
-                          'Atribusi: kontributor Wikipedia • CC BY-SA; lihat riwayat/lisensi artikel.',
+                        Text(
+                          item['license'] as String? ??
+                              'Lihat atribusi/lisensi di halaman sumber.',
                           style: TextStyle(fontSize: 10, color: Colors.black54),
                         ),
                         TextButton.icon(
@@ -833,7 +983,7 @@ class _CampusAiScreenState extends State<CampusAiScreen>
               const Padding(
                 padding: EdgeInsets.symmetric(horizontal: 18, vertical: 5),
                 child: Text(
-                  'Wikipedia • cuplikan bersumber, bukan verifikasi final',
+                  '7 situs sumber • hasil relevan, bukan verifikasi final',
                   style: TextStyle(fontSize: 11, color: Color(0xFF52657A)),
                 ),
               ),

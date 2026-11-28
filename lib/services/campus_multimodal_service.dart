@@ -164,6 +164,15 @@ class CampusMultimodalService {
     }
   }
 
+  String _extractionFallback(String text, String reason) {
+    return 'HASIL EKSTRAKSI — BUKAN RANGKUMAN AI\n\n'
+        'AI belum berhasil menyusun jawaban. Berikut cuplikan teks yang '
+        'berhasil dibaca, bukan kesimpulan atau verifikasi isi lampiran:\n\n'
+        '${clipMm(text, 4000)}\n\n'
+        'Catatan teknis: $reason. OCR/transkrip dapat salah. '
+        'Cuplikan ini tidak mewakili seluruh halaman atau video.';
+  }
+
   Future<String> _infer(
       String question, {
         String image = '',
@@ -192,10 +201,17 @@ class CampusMultimodalService {
         'image': image,
         'output': output,
       });
+    } on PlatformException catch (error) {
+      if (_cancelled && !expired) rethrow;
+      if (document.trim().isEmpty) rethrow;
+      return _extractionFallback(document, error.message ?? 'Inferensi gagal');
     } finally {
       timer.cancel();
     }
     if (expired) {
+      if (document.trim().isNotEmpty) {
+        return _extractionFallback(document, 'Batas waktu inferensi tercapai');
+      }
       throw Exception(
         'Batas waktu tercapai. Model ini mungkin terlalu berat untuk HP.',
       );
