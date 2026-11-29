@@ -452,7 +452,7 @@ class _ProfileAcademicScreenState extends State<ProfileAcademicScreen> {
       final v = await form('Nilai ${user(student)}', [
         AcademicField('score', 'Nilai angka 0–100',
             initial: '${grade['score'] ?? ''}', numeric: true),
-        AcademicField('letter', 'Nilai huruf (manual, opsional)',
+        AcademicField('letter', 'Nilai huruf (A, A-, B+, B, B-, C+, C, C-, D, E)',
             initial: grade['letter'] ?? ''),
         AcademicField(
             'note', admin ? 'Sumber nilai / catatan dari Dosen' : 'Catatan',
@@ -1911,19 +1911,7 @@ class _ProfileAcademicScreenState extends State<ProfileAcademicScreen> {
                                 title: Text(user(r['student'])),
                                 subtitle: Text(
                                     '${rows('classes').where((c) => c['id'] == r['class']).map((c) => classLabel(c)).join()}\n${r['date']} • ${r['status']}'))),
-                    if (section == 'Nilai') ...[
-                      ...compactGradeCards(),
-                      const Padding(
-                          padding: EdgeInsets.only(top: 10),
-                          child: Text(
-                              'IPK = jumlah (bobot nilai × SKS) ÷ SKS yang dihitung. '
-                                  'A=4, B=3, C=2, D=1, E=0. Pengulangan memakai periode terbaru yang sudah dinilai. '
-                                  'Ini ringkasan data lokal, bukan transkrip resmi.',
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  height: 1.5,
-                                  color: Color(0xff64748b)))),
-                    ],
+                    if (section == 'Nilai') ...compactGradeCards(),
                   ],
                   if (section == 'Bimbingan') ...[
                     if (rows('guidance').isEmpty)

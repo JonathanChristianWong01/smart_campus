@@ -1,19 +1,25 @@
 /// Presentation calculation. No changes to stored grades, accounts or permissions.
 const academicGradePoints = <String, double>{
   'A': 4,
+  'A-': 3.75,
+  'B+': 3.25,
   'B': 3,
+  'B-': 2.75,
+  'C+': 2.25,
   'C': 2,
+  'C-': 1.75,
   'D': 1,
-  'E': 0
+  'E': 0,
 };
 
 class AcademicGpaResult {
-  AcademicGpaResult(
-      {required this.credits,
-        required this.qualityPoints,
-        required this.usedClassIds,
-        required this.replacedCount,
-        required this.issues});
+  AcademicGpaResult({
+    required this.credits,
+    required this.qualityPoints,
+    required this.usedClassIds,
+    required this.replacedCount,
+    required this.issues,
+  });
   final int credits;
   final double qualityPoints;
   final Set<String> usedClassIds;
@@ -24,9 +30,10 @@ class AcademicGpaResult {
 
 /// Ganjil precedes Genap in the same academic year. Unknown terms aren't guessed.
 int? academicTermRank(Object? term) {
-  final m =
-  RegExp(r'^(\d{4})\s*/\s*(\d{4})\s+(ganjil|genap)$', caseSensitive: false)
-      .firstMatch((term ?? '').toString().trim());
+  final m = RegExp(
+    r'^(\d{4})\s*/\s*(\d{4})\s+(ganjil|genap)$',
+    caseSensitive: false,
+  ).firstMatch((term ?? '').toString().trim());
   if (m == null) return null;
   final year = int.parse(m[1]!);
   if (int.parse(m[2]!) != year + 1) return null;
@@ -72,8 +79,9 @@ AcademicGpaResult calculateAcademicGpa({
       selected = rows.single;
     } else {
       if (rows.any((r) => r.rank == null)) {
-        issues
-            .add('$code: periode pengulangan tidak dikenali; belum dihitung.');
+        issues.add(
+          '$code: periode pengulangan tidak dikenali; belum dihitung.',
+        );
         continue;
       }
       final latest = rows.map((r) => r.rank!).reduce((a, b) => a > b ? a : b);
@@ -87,13 +95,18 @@ AcademicGpaResult calculateAcademicGpa({
             .toList();
         if (dated.any((d) => d == null)) {
           issues.add(
-              '$code: beberapa nilai pada periode sama tanpa waktu koreksi yang jelas; belum dihitung.');
+            '$code: beberapa nilai pada periode sama tanpa waktu koreksi yang jelas; belum dihitung.',
+          );
           continue;
         }
-        final newest =
-        dated.cast<DateTime>().reduce((a, b) => a.isAfter(b) ? a : b);
-        final index =
-        dated.asMap().entries.where((e) => e.value == newest).toList();
+        final newest = dated.cast<DateTime>().reduce(
+              (a, b) => a.isAfter(b) ? a : b,
+        );
+        final index = dated
+            .asMap()
+            .entries
+            .where((e) => e.value == newest)
+            .toList();
         if (index.length != 1) {
           issues.add('$code: waktu koreksi nilai bertabrakan; belum dihitung.');
           continue;
@@ -102,14 +115,20 @@ AcademicGpaResult calculateAcademicGpa({
       }
     }
     final sks = creditsByCourse[code];
-    final letter =
-    (selected.grade['letter'] ?? '').toString().trim().toUpperCase();
+    final letter = (selected.grade['letter'] ?? '')
+        .toString()
+        .trim()
+        .toUpperCase()
+        .replaceAll('−', '-')
+        .replaceAll('–', '-');
     final weight = academicGradePoints[letter];
     final score = double.tryParse(
-        '${selected.grade['score'] ?? ''}'.replaceAll(',', '.'));
+      '${selected.grade['score'] ?? ''}'.replaceAll(',', '.'),
+    );
     if (sks == null || sks <= 0) {
       issues.add(
-          '$code: SKS tidak valid/tidak ada di kurikulum; belum dihitung.');
+        '$code: SKS tidak valid/tidak ada di kurikulum; belum dihitung.',
+      );
       continue;
     }
     if (weight == null ||
@@ -118,7 +137,8 @@ AcademicGpaResult calculateAcademicGpa({
         score < 0 ||
         score > 100) {
       issues.add(
-          '$code: nilai terbaru belum valid (hanya A/B/C/D/E); belum dihitung.');
+        '$code: nilai terbaru belum valid (huruf harus A/A-/B+/B/B-/C+/C/C-/D/E dan angka 0–100); belum dihitung.',
+      );
       continue;
     }
     credits += sks;
@@ -127,9 +147,10 @@ AcademicGpaResult calculateAcademicGpa({
     replaced += rows.length - 1;
   }
   return AcademicGpaResult(
-      credits: credits,
-      qualityPoints: points,
-      usedClassIds: used,
-      replacedCount: replaced,
-      issues: issues);
+    credits: credits,
+    qualityPoints: points,
+    usedClassIds: used,
+    replacedCount: replaced,
+    issues: issues,
+  );
 }
