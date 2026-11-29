@@ -224,7 +224,7 @@ class LocalAcademicStore {
     r['status']=approve?'approved':'revision'; r['note']=_text(note,2000); r['reviewer']=a['id']; r['reviewed']=DateTime.now().toIso8601String();
   });
   Future<void> attendance(String classId,int student,String date,String status) => _write((d,a,users) async {
-    if(!_canAttend(d,a,student,classId)) throw Exception('Absensi hanya oleh pengampu atau Dosen pilihan yang telah ACC Mahasiswa pada kelas ini.');
+    if(!_canAttend(d,a,student,classId)) throw Exception('Presensi hanya oleh pengampu atau Dosen pilihan yang telah ACC Mahasiswa pada kelas ini.');
     if(!_enrolled(d,student,classId)) throw Exception('Mahasiswa belum memiliki KRS disetujui untuk kelas ini.');
     if(!users.any((u)=>u['id']==student&&u['role']=='Mahasiswa')) throw Exception('Akun Mahasiswa tidak aktif.');
     final parsed=DateTime.tryParse(date);

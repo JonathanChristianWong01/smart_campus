@@ -17,6 +17,8 @@ dependencies:
   shared_preferences: ^2.3.0
   # Hash password untuk login lokal (PBKDF2)
   cryptography: 2.7.0
+  # SHA-256 untuk verifikasi berkas/model yang diimpor langsung oleh layanan
+  crypto: ^3.0.3
   # Memanggil API kompiler Judge0 dan pencarian repositori GitHub
   http: ^1.2.0
   # Membuka Dicoding, GitHub dan situs eksternal melalui browser

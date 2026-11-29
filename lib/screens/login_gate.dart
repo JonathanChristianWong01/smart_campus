@@ -1,4 +1,6 @@
 import 'profile_academic_screen.dart';
+import '../services/local_academic_store.dart';
+import '../widgets/account_identity_header.dart';
 import 'local_task_screen.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -34,12 +36,9 @@ class _LoginGateState extends State<LoginGate> with WidgetsBindingObserver {
     super.initState();
     _api = widget.api ?? CampusAuthApi();
     WidgetsBinding.instance.addObserver(this);
-    _api
-        .initialize()
-        .then((_) {
+    _api.initialize().then((_) {
       if (mounted) setState(() => _busy = false);
-    })
-        .catchError((Object e) {
+    }).catchError((Object e) {
       if (mounted) {
         setState(() {
           _busy = false;
@@ -71,16 +70,13 @@ class _LoginGateState extends State<LoginGate> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && _api.user != null) {
-      _api
-          .request('GET', '/auth/me')
-          .then((value) {
+      _api.request('GET', '/auth/me').then((value) {
         if (mounted && _api.user != null) {
           setState(
                 () => _api.user = Map<String, dynamic>.from(value as Map),
           );
         }
-      })
-          .catchError((Object e) {
+      }).catchError((Object e) {
         if (mounted && _api.user != null) {
           _api.forget();
           _api.onExpired?.call();
@@ -179,30 +175,20 @@ class _LoginGateState extends State<LoginGate> with WidgetsBindingObserver {
     if (user != null) {
       return Scaffold(
         appBar: AppBar(
-          title: InkWell(
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute<void>(
+          titleSpacing: 12,
+          title: AccountIdentityHeader(
+            key: ValueKey('account-header-${user['id']}'),
+            user: Map<String, dynamic>.from(user),
+            loadProfile: () async {
+              final data = await LocalAcademicStore(_api).view();
+              return Map<String, dynamic>.from(
+                  (data['profiles'] as Map)['${user['id']}'] as Map? ?? {});
+            },
+            onOpen: () async {
+              await Navigator.of(context).push<void>(MaterialPageRoute<void>(
                 builder: (_) => ProfileAcademicScreen(api: _api),
-              ),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  '${user['username']} • ${user['role']}',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontSize: 14),
-                ),
-                const Text(
-                  'Profil & akademik ›',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 11),
-                ),
-              ],
-            ),
+              ));
+            },
           ),
           actions: [
             IconButton(
@@ -310,9 +296,8 @@ class _LoginGateState extends State<LoginGate> with WidgetsBindingObserver {
                     labelText: 'Password',
                     border: const OutlineInputBorder(),
                     suffixIcon: IconButton(
-                      tooltip: _hide
-                          ? 'Tampilkan password'
-                          : 'Sembunyikan password',
+                      tooltip:
+                      _hide ? 'Tampilkan password' : 'Sembunyikan password',
                       onPressed: () => setState(() => _hide = !_hide),
                       icon: Icon(
                         _hide ? Icons.visibility : Icons.visibility_off,
@@ -342,7 +327,8 @@ class _LoginGateState extends State<LoginGate> with WidgetsBindingObserver {
                       ? _setupAdmin
                       : () => Navigator.of(context).push(
                     MaterialPageRoute<void>(
-                      builder: (_) => RegisterAccountScreen(api: _api),
+                      builder: (_) =>
+                          RegisterAccountScreen(api: _api),
                     ),
                   ),
                   icon: const Icon(Icons.person_add_alt_1),
@@ -495,9 +481,8 @@ class _ManageAccountsState extends State<ManageAccounts> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Akun aktif'),
                       value: active,
-                      onChanged: saving
-                          ? null
-                          : (v) => update(() => active = v),
+                      onChanged:
+                      saving ? null : (v) => update(() => active = v),
                     ),
                   if (error != null)
                     Text(error!, style: const TextStyle(color: Colors.red)),
@@ -600,11 +585,7 @@ class _ManageAccountsState extends State<ManageAccounts> {
             child: ListTile(
               title: Text(item['username'] as String),
               subtitle: Text(
-                '${item['role']} • ${item['approved'] == 0
-                    ? 'Menunggu persetujuan'
-                    : item['active'] == 1
-                    ? 'Aktif'
-                    : 'Nonaktif'}',
+                '${item['role']} • ${item['approved'] == 0 ? 'Menunggu persetujuan' : item['active'] == 1 ? 'Aktif' : 'Nonaktif'}',
               ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
@@ -627,7 +608,8 @@ class _ManageAccountsState extends State<ManageAccounts> {
                     ),
                 ],
               ),
-              onTap: () => _edit(Map<String, dynamic>.from(item as Map)),
+              onTap: () =>
+                  _edit(Map<String, dynamic>.from(item as Map)),
             ),
           ),
       ],
@@ -839,10 +821,9 @@ class _LegacyOnlineMaterialsState extends State<LegacyOnlineMaterials> {
           Builder(
             builder: (context) {
               final item = Map<String, dynamic>.from(raw as Map);
-              final own =
-                  widget.api.user?['role'] == 'admin' ||
-                      (widget.api.user?['role'] == 'Dosen' &&
-                          item['owner_id'] == widget.api.user?['id']);
+              final own = widget.api.user?['role'] == 'admin' ||
+                  (widget.api.user?['role'] == 'Dosen' &&
+                      item['owner_id'] == widget.api.user?['id']);
               return Card(
                 child: Padding(
                   padding: const EdgeInsets.all(14),

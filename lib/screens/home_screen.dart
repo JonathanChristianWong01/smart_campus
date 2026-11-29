@@ -10,10 +10,10 @@ import '../services/storage_service.dart';
 import '../theme/app_theme.dart';
 import '../widgets/asset_webview.dart';
 import '../widgets/common.dart';
+import '../widgets/home_service_shortcuts.dart';
 import 'matkul_detail_screen.dart';
 
-/// Beranda Smart Campus — meniru tata letak website Biro Akademik
-/// Universitas Mulia: pencarian, statistik, kartu layanan, dan info terbaru.
+/// Beranda akademik: pencarian, statistik, layanan ringkas, dan berita kampus.
 class HomeScreen extends StatefulWidget {
   const HomeScreen(
       {super.key, required this.storage, required this.onGantiTab});
@@ -121,99 +121,27 @@ class _HomeScreenState extends State<HomeScreen> {
                     const SizedBox(height: 10),
                   ],
               ] else ...<Widget>[
-                const JudulBagian('Layanan Smart Campus', ikon: Icons.apps),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: _Layanan(
-                        ikon: Icons.menu_book,
-                        judul: 'Kurikulum',
-                        keterangan: '8 semester',
-                        onTap: () => widget.onGantiTab(1),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _Layanan(
-                        ikon: Icons.terminal,
-                        judul: 'Kompiler',
-                        keterangan: 'C++, JS, PHP, Python',
-                        onTap: () => widget.onGantiTab(2),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: <Widget>[
-                    Expanded(
-                      child: _Layanan(
-                        ikon: Icons.hub,
-                        judul: 'Repositori',
-                        keterangan: 'Link GitHub per MK',
-                        onTap: () => widget.onGantiTab(3),
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _Layanan(
-                        ikon: Icons.public,
-                        judul: 'Web Akademik',
-                        keterangan: 'Halaman BAAK lengkap',
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (BuildContext c) => const HalamanWeb(
-                              aset: 'assets/web/index.html',
-                              judul: 'Web Biro Akademik',
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: <Widget>[
-                    Expanded(
-                      child: _Layanan(
-                        ikon: Icons.school,
-                        judul: 'Dicoding',
-                        keterangan: 'Buka platform belajar Dicoding',
-                        onTap: () async {
-                          bool ok = false;
-                          try {
-                            ok = await launchUrl(
-                              Uri.parse('https://www.dicoding.com/'),
-                              mode: LaunchMode.externalApplication,
-                            );
-                          } catch (_) {
-                            ok = false;
-                          }
-                          if (!context.mounted || ok) return;
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text('Tidak dapat membuka Dicoding. Buka https://www.dicoding.com/ di browser.'),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: _Layanan(
-                        ikon: Icons.auto_awesome,
-                        judul: 'AI',
-                        keterangan: 'Chat tanpa internet',
-                        onTap: () => Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (BuildContext c) => const CampusAiScreen(),
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                const JudulBagian('Layanan Kampus', ikon: Icons.apps_outlined),
+                HomeServiceShortcuts(
+                  onWeb: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const HalamanWeb(
+                      aset: 'assets/web/index.html', judul: 'Web Biro Akademik',
+                    )),
+                  ),
+                  onDicoding: () async {
+                    bool ok = false;
+                    try {
+                      ok = await launchUrl(Uri.parse('https://www.dicoding.com/'),
+                          mode: LaunchMode.externalApplication);
+                    } catch (_) { ok = false; }
+                    if (!context.mounted || ok) return;
+                    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                      content: Text('Tidak dapat membuka Dicoding. Buka https://www.dicoding.com/ di browser.'),
+                    ));
+                  },
+                  onAssistant: () => Navigator.of(context).push(
+                    MaterialPageRoute<void>(builder: (_) => const CampusAiScreen()),
+                  ),
                 ),
                 const JudulBagian('Info Terbaru', ikon: Icons.campaign),
                 const BaakLiveInfo(),
@@ -271,54 +199,6 @@ class _Statistik extends StatelessWidget {
             ),
           ],
         ),
-      ),
-    );
-  }
-}
-
-class _Layanan extends StatelessWidget {
-  const _Layanan({
-    required this.ikon,
-    required this.judul,
-    required this.keterangan,
-    required this.onTap,
-  });
-
-  final IconData ikon;
-  final String judul;
-  final String keterangan;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return KartuPutih(
-      onTap: onTap,
-      anak: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: <Widget>[
-          Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: AppColors.navy900,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(ikon, color: AppColors.gold, size: 20),
-          ),
-          const SizedBox(height: 10),
-          Text(
-            judul,
-            style: const TextStyle(
-              fontSize: 13.4,
-              fontWeight: FontWeight.w800,
-              color: AppColors.navy800,
-            ),
-          ),
-          Text(
-            keterangan,
-            style: const TextStyle(fontSize: 11.4, color: AppColors.muted),
-          ),
-        ],
       ),
     );
   }
