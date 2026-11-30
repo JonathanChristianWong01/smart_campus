@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:url_launcher/url_launcher.dart';
 
-import '../data/compiler_data.dart';
 import '../data/curriculum_data.dart';
 import '../models/mata_kuliah.dart';
 import '../theme/app_theme.dart';
@@ -11,6 +10,8 @@ import '../widgets/common.dart';
 /// Halaman Info: rincian aplikasi, ringkasan kurikulum, teknologi,
 /// dan panduan singkat penggunaan.
 class AboutScreen extends StatelessWidget {
+  // Hidden by request; source identity is preserved for possible restoration.
+  static const bool _showCreatorInfo = false;
   const AboutScreen({super.key});
 
   Future<void> _bukaDicoding(BuildContext context) async {
@@ -40,14 +41,16 @@ class AboutScreen extends StatelessWidget {
     return ListView(
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 26),
       children: <Widget>[
-        const JudulBagian('Pembuat Aplikasi', ikon: Icons.person_outline),
-        const TabelIdentitas(<List<String>>[
-          <String>['Nama', 'Jonathan Christian Wong'],
-          <String>['NIM', '2411015'],
-          <String>['Kelas', 'IFB5A'],
-          <String>['Matkul', 'Teknologi Aplikasi Bergerak'],
-        ]),
-        const SizedBox(height: 14),
+        if (_showCreatorInfo) ...[
+          const JudulBagian('Pembuat Aplikasi', ikon: Icons.person_outline),
+          const TabelIdentitas(<List<String>>[
+            <String>['Nama', 'Jonathan Christian Wong'],
+            <String>['NIM', '2411015'],
+            <String>['Kelas', 'IFB5A'],
+            <String>['Matkul', 'Teknologi Aplikasi Bergerak'],
+          ]),
+          const SizedBox(height: 14),
+        ],
         Container(
           padding: const EdgeInsets.all(16),
           decoration: BoxDecoration(
@@ -280,30 +283,28 @@ class AboutScreen extends StatelessWidget {
             ],
           ),
         ),
-        const JudulBagian('Teknologi & Fitur', ikon: Icons.memory),
-        TabelIdentitas(<List<String>>[
-          <String>['Aplikasi', 'Flutter (Dart) — Android SDK 21+'],
-          <String>['Web kampus', 'WebView memuat aset lokal (offline-ready)'],
-          <String>[
-            'Dicoding',
-            'Kelas dan jalur belajar di https://www.dicoding.com/ (browser eksternal)'
-          ],
-          <String>[
-            'Kompiler',
-            'Judge0 CE (ce.judge0.com): ${kBahasaKompiler.map((BahasaKompiler b) => b.label).join(', ')}'
-          ],
-          <String>[
-            'Preview Web',
-            'HTML/CSS/JavaScript lokal; PHP/C++/Python melalui Judge0 dan preview hasil HTML'
-          ],
-          <String>[
-            'Penyimpanan',
-            'SharedPreferences (riwayat eksekusi dan preferensi/link repo)'
-          ],
-          <String>[
-            'Repositori',
-            'Pencarian akun/repo publik via GitHub API, serta tautan ke GitHub'
-          ],
+        const JudulBagian('Fitur Smart Campus', ikon: Icons.apps_outlined),
+        const Padding(
+          padding: EdgeInsets.only(bottom: 10),
+          child: Text(
+            'Layanan belajar dan akademik dalam satu aplikasi. Menu dan tindakan yang tersedia mengikuti peran serta hak akses akun.',
+            style: TextStyle(fontSize: 12.4, height: 1.5, color: AppColors.muted),
+          ),
+        ),
+        const TabelIdentitas(<List<String>>[
+          <String>['Profil Akademik', 'Lihat dan kelola identitas, foto profil, serta informasi akademik akun.'],
+          <String>['Jadwal & KRS', 'Lihat jadwal kuliah dan ajukan KRS. Pengelolaan kelas dan persetujuan mengikuti hak akses akun.'],
+          <String>['Presensi', 'Dosen mencatat Hadir, Izin, Sakit, atau Alpha per kelas. Mahasiswa melihat presensinya dan Admin memantau.'],
+          <String>['Nilai & IPK', 'Lihat nilai per mata kuliah dan indeks berbobot SKS, termasuk nilai plus/minus. Pengisian nilai oleh Dosen pengampu atau Admin.'],
+          <String>['Materi & Tugas', 'Akses materi kuliah dan tugas, unggah pengumpulan, serta lihat penilaian sesuai kelas yang diikuti.'],
+          <String>['Bimbingan', 'Lihat catatan bimbingan akademik dengan Dosen PA sesuai penugasan.'],
+          <String>['Kurikulum', 'Jelajahi mata kuliah, SKS, semester, dan prasyarat sebagai panduan belajar.'],
+          <String>['Kompiler', 'Latih kode C++, JavaScript, PHP, dan Python. Coba tampilan halaman web melalui editor dan preview. Eksekusi kode daring memerlukan internet.'],
+          <String>['Repositori', 'Cari akun dan repositori publik, buka source proyek, serta baca panduan pengelolaan kode. Pencarian memerlukan internet.'],
+          <String>['Pustaka', 'Temukan referensi belajar dan kelola peminjaman buku sesuai alur persetujuan serta hak akses akun.'],
+          <String>['Asisten Kampus', 'Ajukan pertanyaan, baca referensi online, dan olah lampiran secara lokal. Fitur bergantung pada model, perangkat, izin, dan koneksi yang diperlukan; hasil perlu diperiksa.'],
+          <String>['Berita Kampus', 'Baca informasi Biro Akademik dan buka artikel kampus. Pembaruan berita memerlukan internet.'],
+          <String>['Dicoding', 'Buka situs Dicoding untuk mencari kelas dan jalur belajar. Akun serta sertifikat dikelola langsung oleh Dicoding.'],
         ]),
         const SizedBox(height: 10),
         FilledButton.icon(

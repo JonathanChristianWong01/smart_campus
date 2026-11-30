@@ -51,7 +51,7 @@ void main() {
     expect(r.issues.length, 1);
   });
   test('invalid latest final grade not replaced by earlier higher grade', () {
-    final r = calc([grade('a', 'A'), grade('c', 'A-'), grade('b', 'C')]);
+    final r = calc([grade('a', 'A'), grade('c', 'F'), grade('b', 'C')]);
     expect(r.gpa, 2);
     expect(r.usedClassIds, {'b'});
     expect(r.issues.length, 1);

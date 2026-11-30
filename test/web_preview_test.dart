@@ -13,7 +13,7 @@ void main() {
     expect(result, contains('font-weight:900'));
     expect(result, contains(r'\u003c/script'));
   });
-  testWidgets('Identitas pembuat paling atas pada Info di 320 px',
+  testWidgets('Info ringkas menyembunyikan dua bagian pada lebar 320 px',
           (WidgetTester tester) async {
         tester.view.physicalSize = const Size(320, 900);
         tester.view.devicePixelRatio = 1;
@@ -22,25 +22,25 @@ void main() {
         await tester.pumpWidget(
             const MaterialApp(home: Scaffold(body: AboutScreen())));
         await tester.pumpAndSettle();
-        expect(find.text('Jonathan Christian Wong'), findsOneWidget);
-        expect(find.text('2411015'), findsOneWidget);
-        expect(find.text('IFB5A'), findsOneWidget);
-        expect(find.text('Teknologi Aplikasi Bergerak'), findsOneWidget);
+        expect(find.text('Smart Campus'), findsOneWidget);
+        expect(find.text('Pembuat Aplikasi'), findsNothing);
+        for (final value in ['Jonathan Christian Wong', '2411015', 'IFB5A', 'Teknologi Aplikasi Bergerak']) {
+          expect(find.text(value), findsNothing);
+        }
         final scrollable = find.descendant(
             of: find.byType(AboutScreen), matching: find.byType(Scrollable));
-        expect(scrollable, findsOneWidget);
-        final position = tester.state<ScrollableState>(scrollable).position;
-        expect(position.pixels, 0);
-        final creatorY =
-            tester.getTopLeft(find.text('Pembuat Aplikasi')).dy + position.pixels;
-        final summary = find.text('Ringkasan Kurikulum');
-        // ListView builds children lazily. Scroll before querying a distant widget.
-        await tester.scrollUntilVisible(summary, 250,
+        await tester.scrollUntilVisible(find.text('Ringkasan Kurikulum'), 250,
             scrollable: scrollable, maxScrolls: 40);
-        await tester.pumpAndSettle();
-        expect(summary, findsOneWidget);
-        final summaryY = tester.getTopLeft(summary).dy + position.pixels;
-        expect(creatorY, lessThan(summaryY));
+        expect(find.text('Ringkasan Kurikulum'), findsOneWidget);
+        await tester.scrollUntilVisible(find.text('Fitur Smart Campus'), 250);
+        expect(find.text('Fitur Smart Campus'), findsOneWidget);
+        await tester.scrollUntilVisible(find.byKey(const ValueKey('info-buka-dicoding')), 250,
+            scrollable: scrollable, maxScrolls: 40);
+        expect(find.byKey(const ValueKey('info-buka-dicoding')), findsOneWidget);
+        expect(find.text('Teknologi & Fitur'), findsNothing);
+        await tester.scrollUntilVisible(find.text('Panduan Singkat'), 150,
+            scrollable: scrollable, maxScrolls: 40);
+        expect(find.text('Panduan Singkat'), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
   testWidgets('Tab editor web menyimpan kode saat berpindah pada 320 px',
