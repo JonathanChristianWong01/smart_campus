@@ -41,6 +41,8 @@ String pustakaStatus(String status) =>
     const {
       'pending': 'Menunggu validasi',
       'approved': 'Disetujui',
+      'ready': 'Siap diambil',
+      'extension_pending': 'Perpanjangan menunggu',
       'rejected': 'Ditolak',
       'archived': 'Diarsipkan',
       'requested': 'Menunggu persetujuan',

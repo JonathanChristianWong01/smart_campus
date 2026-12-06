@@ -1,18 +1,13 @@
-import 'profile_academic_screen.dart';
-import '../services/local_academic_store.dart';
-import '../widgets/account_identity_header.dart';
-import 'local_task_screen.dart';
-import 'dart:async';
 import 'package:flutter/material.dart';
-import '../services/campus_auth_api.dart';
+
 import '../services/storage_service.dart';
+import '../services/campus_auth_api.dart';
+import '../services/server_account_service.dart';
+import 'legacy_local_login_gate.dart';
 import 'home_shell.dart';
-import 'account_actions.dart';
 
-String _message(Object e) => e.toString().replaceFirst('Exception: ', '');
-const _roles = <String>['admin', 'Mahasiswa', 'Dosen'];
+String _error(Object e) => e.toString().replaceFirst('Exception: ', '');
 
-/// Role pilihan harus cocok dengan role terverifikasi dari penyimpanan lokal.
 class LoginGate extends StatefulWidget {
   const LoginGate({super.key, required this.storage, this.api});
   final StorageService storage;
@@ -22,857 +17,962 @@ class LoginGate extends StatefulWidget {
 }
 
 class _LoginGateState extends State<LoginGate> with WidgetsBindingObserver {
-  Timer? _sessionTimer;
-  late final CampusAuthApi _api;
-  final _username = TextEditingController();
-  final _password = TextEditingController();
-  bool _busy = true;
-  String _selectedRole = 'Mahasiswa';
-  bool _hide = true;
-  String? _error;
-
+  final service = ServerAccountService();
+  final login = TextEditingController(), password = TextEditingController();
+  final fields = {
+    for (final k in ['name', 'nim', 'skills', 'bio'])
+      k: TextEditingController(),
+  };
+  bool busy = false;
+  bool hidePassword = true;
+  bool? needsAdmin;
+  bool checkingSetup = false;
+  String message = '';
   @override
   void initState() {
     super.initState();
-    _api = widget.api ?? CampusAuthApi();
     WidgetsBinding.instance.addObserver(this);
-    _api.initialize().then((_) {
-      if (mounted) setState(() => _busy = false);
-    }).catchError((Object e) {
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _error = _message(e);
-        });
-      }
-    });
-    _api.onExpired = () {
-      if (!mounted) return;
-      Navigator.of(context).popUntil((route) => route.isFirst);
-      setState(
-            () =>
-        _error = 'Sesi berakhir atau akses berubah. Silakan login kembali.',
-      );
-    };
+    refreshSetup();
+  }
+
+  Future<void> refreshSetup() async {
+    if (checkingSetup) return;
+    setState(() => checkingSetup = true);
+    try {
+      final result = await service.call('GET', '/setup/status');
+      if (mounted) setState(() => needsAdmin = result['needs_admin'] == true);
+    } catch (_) {
+      if (mounted) setState(() => needsAdmin = null);
+    } finally {
+      if (mounted) setState(() => checkingSetup = false);
+    }
+  }
+
+  Future<void> setupAdmin() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => _Register(service: service, setup: true),
+      ),
+    );
+    await refreshSetup();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
-    _sessionTimer?.cancel();
-    _api.onExpired = null;
-    _api.dispose();
-    _username.dispose();
-    _password.dispose();
+    login.dispose();
+    password.dispose();
+    for (final c in fields.values) {
+      c.dispose();
+    }
     super.dispose();
   }
 
+  void populate() {
+    for (final e in fields.entries) {
+      e.value.text = '${service.draft[e.key] ?? ''}';
+    }
+  }
+
+  Future<void> action(Future<void> Function() run) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      message = '';
+    });
+    try {
+      await run();
+    } catch (e) {
+      if (mounted) setState(() => message = _error(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  // Resume retries only the saved draft, never unsaved editor contents.
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.resumed && _api.user != null) {
-      _api.request('GET', '/auth/me').then((value) {
-        if (mounted && _api.user != null) {
-          setState(
-                () => _api.user = Map<String, dynamic>.from(value as Map),
-          );
-        }
-      }).catchError((Object e) {
-        if (mounted && _api.user != null) {
-          _api.forget();
-          _api.onExpired?.call();
-        }
+    if (state == AppLifecycleState.resumed &&
+        service.user != null &&
+        service.pending &&
+        !busy) {
+      action(() async {
+        await service.sync();
+        message = 'Draf profil tersinkron. Isi editor yang belum disimpan tidak diubah.';
       });
     }
   }
 
-  Future<void> _setupAdmin() async {
-    await Navigator.of(context).push(
+  Future<void> openServerHome() async {
+    if (!mounted || service.user == null || service.pending) return;
+    // Only called after a successful server response, never from a failed sync.
+    await Navigator.of(context).push<void>(
       MaterialPageRoute<void>(
-        builder: (_) => RegisterAccountScreen(api: _api, setupAdmin: true),
+        builder: (_) => HomeShell(
+          storage: widget.storage,
+          serverUser: Map<String, dynamic>.from(service.user!),
+          serverApi: service,
+        ),
       ),
     );
-    if (mounted) {
-      setState(() {
-        _selectedRole = 'admin';
-        _error = null;
-      });
-    }
   }
 
-  Future<void> _login() async {
-    if (_username.text.trim().isEmpty || _password.text.isEmpty) {
-      setState(() => _error = 'Username dan password wajib diisi.');
-      return;
-    }
-    if (!RegExp(r'^[a-zA-Z0-9_.-]{3,40}$').hasMatch(_username.text.trim())) {
-      setState(
-            () => _error =
-        'Username 3–40 karakter tanpa spasi. Gunakan username dari Admin, bukan nama lengkap.',
-      );
-      return;
-    }
-    setState(() {
-      _busy = true;
-      _error = null;
-    });
-    try {
-      await _api.login(_username.text, _password.text);
-      if (_api.user?['role'] != _selectedRole) {
-        try {
-          await _api.logout();
-        } catch (_) {
-          _api.forget();
-        }
-        throw Exception(
-          'Role pilihan tidak sesuai dengan akun. Pilih role yang diberikan Admin.',
-        );
-      }
-      _sessionTimer?.cancel();
-      _sessionTimer = Timer(const Duration(hours: 8), () {
-        _api.forget();
-        _api.onExpired?.call();
-      });
-      _password.clear();
-      if (!mounted) return;
-      setState(() {});
-    } catch (e) {
-      if (mounted) setState(() => _error = _message(e));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _deleteOwnAccount() async {
-    final deleted = await confirmDeleteAccount(context, _api);
-    if (!deleted || !mounted) return;
-    _sessionTimer?.cancel();
-    _api.forget();
-    Navigator.of(context).popUntil((r) => r.isFirst);
-    setState(
-          () => _error =
-      'Akun berhasil dihapus. Materi tetap tersedia tanpa identitas pembuat.',
+  Future<void> register() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(builder: (_) => _Register(service: service)),
     );
   }
 
-  Future<void> _logout() async {
-    setState(() => _busy = true);
-    try {
-      await _api.logout();
-    } catch (_) {
-      // Sesi lokal tetap dibuang saat keluar.
-    }
+  Future<void> pendingUsers() async {
+    final result = await service.call('GET', '/admin/users?status=pending');
+    final rows = (result['data'] as List).cast<Map>();
     if (!mounted) return;
-    Navigator.of(context).popUntil((r) => r.isFirst);
-    setState(() {
-      _busy = false;
-      _error = null;
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final user = _api.user;
-    if (user != null) {
-      return Scaffold(
-        appBar: AppBar(
-          titleSpacing: 12,
-          title: AccountIdentityHeader(
-            key: ValueKey('account-header-${user['id']}'),
-            user: Map<String, dynamic>.from(user),
-            loadProfile: () async {
-              final data = await LocalAcademicStore(_api).view();
-              return Map<String, dynamic>.from(
-                  (data['profiles'] as Map)['${user['id']}'] as Map? ?? {});
-            },
-            onOpen: () async {
-              await Navigator.of(context).push<void>(MaterialPageRoute<void>(
-                builder: (_) => ProfileAcademicScreen(api: _api),
-              ));
-            },
-          ),
-          actions: [
-            IconButton(
-              tooltip: 'Materi lokal',
-              icon: const Icon(Icons.library_books),
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute<void>(
-                  builder: (_) => OnlineMaterials(api: _api),
-                ),
-              ),
-            ),
-            if (user['role'] == 'admin')
-              IconButton(
-                tooltip: 'Kelola akun',
-                icon: const Icon(Icons.manage_accounts),
-                onPressed: () => Navigator.of(context).push(
-                  MaterialPageRoute<void>(
-                    builder: (_) => ManageAccounts(api: _api),
-                  ),
-                ),
-              ),
-            if (user['role'] != 'admin')
-              IconButton(
-                tooltip: 'Delete akun saya',
-                icon: const Icon(Icons.person_remove),
-                onPressed: _busy ? null : _deleteOwnAccount,
-              ),
-            IconButton(
-              tooltip: 'Keluar',
-              icon: const Icon(Icons.logout),
-              onPressed: _busy ? null : _logout,
-            ),
-          ],
-        ),
-        body: HomeShell(storage: widget.storage, api: _api),
-      );
-    }
-    return Scaffold(
-      appBar: AppBar(title: const Text('SMART CAMPUS')),
-      body: Center(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(24),
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 440),
+    final selected = await showDialog<int>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Akun pending — halaman pertama'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+              mainAxisSize: MainAxisSize.min,
               children: [
-                const Icon(Icons.school, size: 64, color: Color(0xFF143259)),
-                const SizedBox(height: 16),
-                const Text(
-                  'Masuk ke Smart Campus',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 23, fontWeight: FontWeight.bold),
-                ),
-                const SizedBox(height: 8),
-                const Text(
-                  'Demo lokal satu perangkat. Buat Admin pertama dahulu. Pendaftaran Mahasiswa dan Dosen menunggu persetujuan Admin lokal.',
-                  textAlign: TextAlign.center,
-                ),
-                const SizedBox(height: 24),
-                DropdownButtonFormField<String>(
-                  key: ValueKey('login-role-$_selectedRole'),
-                  initialValue: _selectedRole,
-                  decoration: const InputDecoration(
-                    labelText: 'Role',
-                    border: OutlineInputBorder(),
-                  ),
-                  items: _roles
-                      .map(
-                        (r) => DropdownMenuItem(
-                      value: r,
-                      child: Text(r == 'admin' ? 'Admin' : r),
-                    ),
-                  )
-                      .toList(),
-                  onChanged: _busy
-                      ? null
-                      : (role) => setState(() => _selectedRole = role!),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  key: const ValueKey('login-username'),
-                  controller: _username,
-                  enabled: !_busy,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  textInputAction: TextInputAction.next,
-                  decoration: const InputDecoration(
-                    labelText: 'Username',
-                    border: OutlineInputBorder(),
-                  ),
-                ),
-                const SizedBox(height: 14),
-                TextField(
-                  key: const ValueKey('login-password'),
-                  controller: _password,
-                  enabled: !_busy,
-                  obscureText: _hide,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  onSubmitted: (_) {
-                    if (!_busy) _login();
-                  },
-                  decoration: InputDecoration(
-                    labelText: 'Password',
-                    border: const OutlineInputBorder(),
-                    suffixIcon: IconButton(
-                      tooltip:
-                      _hide ? 'Tampilkan password' : 'Sembunyikan password',
-                      onPressed: () => setState(() => _hide = !_hide),
-                      icon: Icon(
-                        _hide ? Icons.visibility : Icons.visibility_off,
-                      ),
+                if (rows.isEmpty)
+                  const Text('Tidak ada akun pending pada halaman ini.'),
+                for (final u in rows)
+                  ListTile(
+                    title: Text('${u['name']} (${u['username']})'),
+                    subtitle: Text('${u['role']}'),
+                    trailing: TextButton(
+                      child: const Text('Setujui'),
+                      onPressed: () => Navigator.pop(dialog, u['id'] as int),
                     ),
                   ),
-                ),
-                const SizedBox(height: 16),
-                if (_error != null)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 12),
-                    child: Text(
-                      _error!,
-                      style: const TextStyle(color: Colors.red),
-                    ),
-                  ),
-                FilledButton(
-                  onPressed: _busy || !_api.hasAdmin ? null : _login,
-                  child: Text(_busy ? 'Memproses…' : 'Masuk'),
-                ),
-                const SizedBox(height: 12),
-                OutlinedButton.icon(
-                  key: const ValueKey('register-account'),
-                  onPressed: _busy
-                      ? null
-                      : !_api.hasAdmin
-                      ? _setupAdmin
-                      : () => Navigator.of(context).push(
-                    MaterialPageRoute<void>(
-                      builder: (_) =>
-                          RegisterAccountScreen(api: _api),
-                    ),
-                  ),
-                  icon: const Icon(Icons.person_add_alt_1),
-                  label: Text(
-                    !_api.hasAdmin
-                        ? 'Buat Admin Lokal Pertama'
-                        : 'Buat Akun (Mahasiswa / Dosen)',
-                  ),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Mode lokal/offline • akun dan materi hanya di perangkat ini.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontSize: 12),
-                ),
-                const SizedBox(height: 14),
-                const Text(
-                  'Login tidak memerlukan internet. Persetujuan akun dilakukan Admin pada perangkat yang sama.',
-                  textAlign: TextAlign.center,
-                ),
               ],
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class ManageAccounts extends StatefulWidget {
-  const ManageAccounts({super.key, required this.api});
-  final CampusAuthApi api;
-  @override
-  State<ManageAccounts> createState() => _ManageAccountsState();
-}
-
-class _ManageAccountsState extends State<ManageAccounts> {
-  List<dynamic>? _items;
-  String? _error;
-  bool _busy = false;
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    try {
-      final items = await widget.api.request('GET', '/users') as List;
-      if (mounted) {
-        setState(() {
-          _items = items;
-          _error = null;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = _message(e));
-    }
-  }
-
-  Future<void> _approve(Map<String, dynamic> item) async {
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Setujui akun?'),
-        content: Text(
-          'Aktifkan ${item['username']} sebagai ${item['role']}? Pastikan identitas dan role sudah diverifikasi di luar aplikasi.',
-        ),
         actions: [
           TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Setujui'),
+            onPressed: () => Navigator.pop(dialog),
+            child: const Text('Tutup'),
           ),
         ],
       ),
     );
-    if (yes != true) return;
-    try {
-      await widget.api.request('PATCH', '/users/${item['id']}', {
-        'active': true,
+    if (selected != null) {
+      await service.call('PATCH', '/admin/users/$selected/status', {
+        'status': 'active',
       });
-      await _load();
-    } catch (e) {
-      if (mounted) setState(() => _error = _message(e));
+      message = 'Persetujuan tersimpan di server. Buka daftar lagi untuk akun berikutnya.';
     }
   }
 
-  Future<void> _deleteUser(Map<String, dynamic> item) async {
-    final deleted = await confirmDeleteAccount(
-      context,
-      widget.api,
-      target: item,
-    );
-    if (deleted && mounted) await _load();
-  }
-
-  Future<void> _edit([Map<String, dynamic>? item]) async {
-    final username = TextEditingController(
-      text: item?['username'] as String? ?? '',
-    );
-    final password = TextEditingController();
-    String role = item?['role'] as String? ?? 'Mahasiswa';
-    bool active = item == null || item['active'] == 1;
-    String? error;
-    bool saving = false;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          title: Text(item == null ? 'Buat akun' : 'Ubah akun'),
-          content: SizedBox(
-            width: 380,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: username,
-                    enabled: item == null && !saving,
-                    decoration: const InputDecoration(
-                      labelText: 'Username (3–40 karakter)',
-                    ),
-                  ),
-                  TextField(
-                    controller: password,
-                    obscureText: true,
-                    enabled: !saving,
-                    decoration: InputDecoration(
-                      labelText: item == null
-                          ? 'Password (minimal 8 karakter)'
-                          : 'Password baru (kosong = tetap)',
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButton<String>(
-                    isExpanded: true,
-                    value: role,
-                    items: _roles
-                        .map((r) => DropdownMenuItem(value: r, child: Text(r)))
-                        .toList(),
-                    onChanged: saving ? null : (r) => update(() => role = r!),
-                  ),
-                  if (item != null)
-                    SwitchListTile(
-                      contentPadding: EdgeInsets.zero,
-                      title: const Text('Akun aktif'),
-                      value: active,
-                      onChanged:
-                      saving ? null : (v) => update(() => active = v),
-                    ),
-                  if (error != null)
-                    Text(error!, style: const TextStyle(color: Colors.red)),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(dialogContext),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                if ((item == null || password.text.isNotEmpty) &&
-                    password.text.length < 8) {
-                  update(() => error = 'Password minimal 8 karakter.');
-                  return;
-                }
-                update(() {
-                  saving = true;
-                  error = null;
-                });
-                try {
-                  final data = <String, dynamic>{'role': role};
-                  if (item == null) {
-                    data['username'] = username.text.trim();
-                  }
-                  if (password.text.isNotEmpty) {
-                    data['password'] = password.text;
-                  }
-                  if (item != null) data['active'] = active;
-                  await widget.api.request(
-                    item == null ? 'POST' : 'PATCH',
-                    item == null ? '/users' : '/users/${item['id']}',
-                    data,
-                  );
-                  if (dialogContext.mounted) {
-                    Navigator.pop(dialogContext);
-                  }
-                } catch (e) {
-                  if (dialogContext.mounted) {
-                    update(() {
-                      error = _message(e);
-                      saving = false;
-                    });
-                  }
-                }
-              },
-              child: Text(saving ? 'Menyimpan…' : 'Simpan'),
-            ),
-          ],
+  @override
+  Widget build(BuildContext context) {
+    final user = service.user;
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          user == null ? 'SMART CAMPUS' : 'Akun server — ${user['role']}',
         ),
       ),
-    );
-    // Dialog route animates out before controllers are garbage-collected.
-    await Future<void>.delayed(const Duration(milliseconds: 350));
-    username.dispose();
-    password.dispose();
-    if (mounted) await _load();
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Kelola akun'),
-      actions: [
-        IconButton(
-          tooltip: 'Muat ulang',
-          onPressed: _load,
-          icon: const Icon(Icons.refresh),
-        ),
-      ],
-    ),
-    floatingActionButton: FloatingActionButton(
-      tooltip: 'Buat akun',
-      onPressed: _busy
-          ? null
-          : () async {
-        setState(() => _busy = true);
-        await _edit();
-        if (mounted) setState(() => _busy = false);
-      },
-      child: const Icon(Icons.person_add),
-    ),
-    body: _error != null
-        ? Center(child: Text(_error!))
-        : _items == null
-        ? const Center(child: CircularProgressIndicator())
-        : ListView(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
-      children: [
-        const Text(
-          'Admin memverifikasi pendaftar sebelum menyetujui. Ketuk akun untuk mengubah role/password. Akun Admin tidak dapat dihapus.',
-        ),
-        for (final item in _items!)
-          Card(
-            child: ListTile(
-              title: Text(item['username'] as String),
-              subtitle: Text(
-                '${item['role']} • ${item['approved'] == 0 ? 'Menunggu persetujuan' : item['active'] == 1 ? 'Aktif' : 'Nonaktif'}',
-              ),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
+      body: SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+          child: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (item['approved'] == 0)
-                    IconButton(
-                      tooltip: 'Setujui akun',
-                      icon: const Icon(Icons.check_circle),
-                      onPressed: () => _approve(
-                        Map<String, dynamic>.from(item as Map),
+                  if (user == null) ...[
+                    const Icon(
+                      Icons.school,
+                      size: 64,
+                      color: Color(0xff143259),
+                    ),
+                    const SizedBox(height: 24),
+                  ],
+                  if (user == null) ...[
+                    const Text(
+                      'Selamat datang',
+                      style: TextStyle(
+                        fontSize: 28,
+                        fontWeight: FontWeight.w700,
                       ),
                     ),
-                  if (item['role'] != 'admin')
-                    IconButton(
-                      tooltip: 'Delete akun',
-                      icon: const Icon(Icons.delete_outline),
-                      onPressed: () => _deleteUser(
-                        Map<String, dynamic>.from(item as Map),
+                    const SizedBox(height: 8),
+                    const Text('Masuk untuk mengakses akun kampus Anda.'),
+                    const SizedBox(height: 28),
+                    AutofillGroup(
+                      child: Column(
+                        children: [
+                          TextField(
+                            controller: login,
+                            enabled: !busy,
+                            autofillHints: const [AutofillHints.username],
+                            textInputAction: TextInputAction.next,
+                            decoration: const InputDecoration(
+                              labelText: 'Username atau email',
+                              floatingLabelBehavior:
+                              FloatingLabelBehavior.always,
+                              prefixIcon: Icon(Icons.person_outline),
+                              border: OutlineInputBorder(),
+                              contentPadding: EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 20,
+                              ),
+                            ),
+                          ),
+                          const SizedBox(height: 24),
+                          TextField(
+                            controller: password,
+                            enabled: !busy,
+                            obscureText: hidePassword,
+                            enableSuggestions: false,
+                            autocorrect: false,
+                            autofillHints: const [AutofillHints.password],
+                            decoration: InputDecoration(
+                              labelText: 'Password',
+                              floatingLabelBehavior:
+                              FloatingLabelBehavior.always,
+                              prefixIcon: const Icon(Icons.lock_outline),
+                              border: const OutlineInputBorder(),
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 20,
+                              ),
+                              suffixIcon: IconButton(
+                                tooltip: hidePassword
+                                    ? 'Tampilkan password'
+                                    : 'Sembunyikan password',
+                                onPressed: () => setState(
+                                      () => hidePassword = !hidePassword,
+                                ),
+                                icon: Icon(
+                                  hidePassword
+                                      ? Icons.visibility_outlined
+                                      : Icons.visibility_off_outlined,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                ],
-              ),
-              onTap: () =>
-                  _edit(Map<String, dynamic>.from(item as Map)),
-            ),
-          ),
-      ],
-    ),
-  );
-}
-
-class LegacyOnlineMaterials extends StatefulWidget {
-  const LegacyOnlineMaterials({super.key, required this.api});
-  final CampusAuthApi api;
-  @override
-  State<LegacyOnlineMaterials> createState() => _LegacyOnlineMaterialsState();
-}
-
-class _LegacyOnlineMaterialsState extends State<LegacyOnlineMaterials> {
-  List<dynamic>? _items;
-  String? _error;
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  bool get _writer => ['admin', 'Dosen'].contains(widget.api.user?['role']);
-  Future<void> _load() async {
-    try {
-      final items = await widget.api.request('GET', '/materials') as List;
-      if (mounted) {
-        setState(() {
-          _items = items;
-          _error = null;
-        });
-      }
-    } catch (e) {
-      if (mounted) setState(() => _error = _message(e));
-    }
-  }
-
-  Future<void> _edit([Map<String, dynamic>? item]) async {
-    final code = TextEditingController(
-      text: item?['course_code'] as String? ?? '',
-    );
-    final title = TextEditingController(text: item?['title'] as String? ?? '');
-    final content = TextEditingController(
-      text: item?['content'] as String? ?? '',
-    );
-    bool saving = false;
-    String? error;
-    await showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, update) => AlertDialog(
-          title: Text(item == null ? 'Tambah materi' : 'Ubah materi'),
-          content: SizedBox(
-            width: 460,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  TextField(
-                    controller: code,
-                    maxLength: 30,
-                    enabled: !saving,
-                    decoration: const InputDecoration(
-                      labelText: 'Kode MK (sesuai kurikulum)',
+                    const SizedBox(height: 24),
+                    FilledButton(
+                      onPressed: busy
+                          ? null
+                          : () => action(() async {
+                        if (login.text.trim().isEmpty ||
+                            password.text.isEmpty) {
+                          throw Exception(
+                            'Isi username/email dan password.',
+                          );
+                        }
+                        await service.login(login.text, password.text);
+                        password.clear();
+                        populate();
+                        message = service.pending
+                            ? 'Ada draf lokal menunggu sinkronisasi.'
+                            : 'Berhasil masuk ke akun server.';
+                      }),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                      ),
+                      child: Text(busy ? 'Memproses…' : 'Masuk'),
                     ),
-                  ),
-                  TextField(
-                    controller: title,
-                    maxLength: 160,
-                    enabled: !saving,
-                    decoration: const InputDecoration(labelText: 'Judul'),
-                  ),
-                  TextField(
-                    controller: content,
-                    minLines: 4,
-                    maxLines: 10,
-                    maxLength: 20000,
-                    enabled: !saving,
-                    decoration: const InputDecoration(
-                      labelText: 'Isi materi (teks)',
+                    const SizedBox(height: 12),
+                    TextButton(
+                      onPressed: busy ? null : register,
+                      child: const Text('Daftar Mahasiswa / Dosen'),
                     ),
-                  ),
-                  if (error != null)
-                    Text(error!, style: const TextStyle(color: Colors.red)),
-                ],
-              ),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: saving ? null : () => Navigator.pop(dialogContext),
-              child: const Text('Batal'),
-            ),
-            FilledButton(
-              onPressed: saving
-                  ? null
-                  : () async {
-                if (code.text.trim().isEmpty ||
-                    title.text.trim().isEmpty ||
-                    content.text.trim().isEmpty) {
-                  update(() => error = 'Semua isian wajib diisi.');
-                  return;
-                }
-                update(() {
-                  saving = true;
-                  error = null;
-                });
-                try {
-                  await widget.api.request(
-                    item == null ? 'POST' : 'PUT',
-                    item == null
-                        ? '/materials'
-                        : '/materials/${item['id']}',
-                    {
-                      'course_code': code.text.trim(),
-                      'title': title.text.trim(),
-                      'content': content.text,
-                    },
-                  );
-                  if (dialogContext.mounted) {
-                    Navigator.pop(dialogContext);
-                  }
-                } catch (e) {
-                  if (dialogContext.mounted) {
-                    update(() {
-                      error = _message(e);
-                      saving = false;
-                    });
-                  }
-                }
-              },
-              child: Text(saving ? 'Menyimpan…' : 'Simpan'),
-            ),
-          ],
-        ),
-      ),
-    );
-    await Future<void>.delayed(const Duration(milliseconds: 350));
-    code.dispose();
-    title.dispose();
-    content.dispose();
-    if (mounted) await _load();
-  }
-
-  Future<void> _delete(Map item) async {
-    final yes = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: const Text('Hapus materi?'),
-        content: Text(item['title'] as String),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(c, false),
-            child: const Text('Batal'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(c, true),
-            child: const Text('Hapus'),
-          ),
-        ],
-      ),
-    );
-    if (yes != true) return;
-    try {
-      await widget.api.request('DELETE', '/materials/${item['id']}');
-      await _load();
-    } catch (e) {
-      if (mounted) setState(() => _error = _message(e));
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Materi lokal'),
-      actions: [
-        IconButton(
-          tooltip: 'Muat ulang',
-          onPressed: _load,
-          icon: const Icon(Icons.refresh),
-        ),
-      ],
-    ),
-    floatingActionButton: _writer
-        ? FloatingActionButton(
-      tooltip: 'Tambah materi',
-      onPressed: () => _edit(),
-      child: const Icon(Icons.add),
-    )
-        : null,
-    body: _error != null
-        ? Center(child: Text(_error!))
-        : _items == null
-        ? const Center(child: CircularProgressIndicator())
-        : ListView(
-      padding: const EdgeInsets.fromLTRB(12, 12, 12, 90),
-      children: [
-        const Text(
-          'Materi tambahan lokal pada perangkat ini. Data kurikulum inti tidak diubah. Tarik data terbaru lewat tombol muat ulang.',
-        ),
-        if (_items!.isEmpty)
-          const Padding(
-            padding: EdgeInsets.all(24),
-            child: Text('Belum ada materi.'),
-          ),
-        for (final raw in _items!)
-          Builder(
-            builder: (context) {
-              final item = Map<String, dynamic>.from(raw as Map);
-              final own = widget.api.user?['role'] == 'admin' ||
-                  (widget.api.user?['role'] == 'Dosen' &&
-                      item['owner_id'] == widget.api.user?['id']);
-              return Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        '${item['course_code']} • ${item['title']}',
-                        style: const TextStyle(
-                          fontSize: 17,
-                          fontWeight: FontWeight.bold,
+                    if (needsAdmin == true) ...[
+                      const SizedBox(height: 12),
+                      OutlinedButton.icon(
+                        onPressed: busy ? null : setupAdmin,
+                        icon: const Icon(Icons.admin_panel_settings_outlined),
+                        label: const Text('Siapkan Admin pertama'),
+                      ),
+                      const Text(
+                        'Memerlukan kode rahasia dari pengelola server.',
+                        style: TextStyle(fontSize: 12),
+                      ),
+                    ],
+                    const SizedBox(height: 20),
+                    ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: const Text('Info koneksi & penyimpanan'),
+                      children: [
+                        const Text(
+                          'Akun berada di server. Salinan profil dapat disimpan lokal dan disinkronkan. KRS, Presensi, Nilai, foto, serta materi belum disinkronkan oleh patch ini.',
+                        ),
+                        const SizedBox(height: 12),
+                        const Text(
+                          'Data lokal lama tetap terpisah, tidak otomatis diunggah. Instal ulang tidak menghapus akun server, tetapi draf yang belum dikirim dan data lokal dapat hilang.',
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          needsAdmin == null
+                              ? 'Status penyiapan belum dapat diperiksa. Pastikan backend terbaru aktif.'
+                              : needsAdmin!
+                              ? 'Server belum memiliki Admin.'
+                              : 'Admin server sudah tersedia. Gunakan akun yang sudah dibuat.',
+                        ),
+                        TextButton(
+                          onPressed: checkingSetup ? null : refreshSetup,
+                          child: Text(
+                            checkingSetup
+                                ? 'Memeriksa…'
+                                : 'Periksa status server',
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    const SizedBox(height: 12),
+                    OutlinedButton(
+                      onPressed: busy
+                          ? null
+                          : () => Navigator.push<void>(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => LegacyLocalLoginGate(
+                            storage: widget.storage,
+                            api: widget.api,
+                          ),
                         ),
                       ),
-                      Text('Dibuat oleh: ${item['owner']}'),
-                      const SizedBox(height: 10),
-                      SelectableText(item['content'] as String),
-                      if (own)
-                        Wrap(
-                          children: [
-                            TextButton.icon(
-                              onPressed: () => _edit(item),
-                              icon: const Icon(Icons.edit),
-                              label: const Text('Ubah'),
+                      child: const Text('Buka data lokal lama'),
+                    ),
+                  ] else ...[
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: const Color(0xffe8eef6),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Icon(
+                            Icons.account_circle_outlined,
+                            size: 40,
+                            color: Color(0xff143259),
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            '${user['name']}',
+                            style: const TextStyle(
+                              fontSize: 22,
+                              fontWeight: FontWeight.w700,
+                              height: 1.3,
                             ),
-                            TextButton.icon(
-                              onPressed: () => _delete(item),
-                              icon: const Icon(Icons.delete),
-                              label: const Text('Hapus'),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            '@${user['username']}',
+                            style: const TextStyle(fontSize: 15, height: 1.4),
+                          ),
+                          const SizedBox(height: 14),
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              Chip(
+                                label: Text('${user['role']}'),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              Chip(
+                                avatar: Icon(
+                                  service.pending
+                                      ? Icons.schedule
+                                      : Icons.cloud_done_outlined,
+                                  size: 18,
+                                ),
+                                label: Text(
+                                  service.pending
+                                      ? 'Menunggu sinkronisasi'
+                                      : 'Salinan profil tersedia',
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                            ],
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 28),
+                    const Text(
+                      'Profil saya',
+                      style: TextStyle(
+                        fontSize: 21,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    const Text(
+                      'Perbarui informasi, lalu simpan perubahan.',
+                      style: TextStyle(height: 1.5),
+                    ),
+                    const SizedBox(height: 24),
+                    for (final e in fields.entries)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 24),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              {
+                                'name': 'Nama lengkap',
+                                'nim': 'NIM',
+                                'skills': 'Skill',
+                                'bio': 'Bio',
+                              }[e.key]!,
+                              style: const TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.w600,
+                                height: 1.4,
+                              ),
+                            ),
+                            const SizedBox(height: 10),
+                            TextField(
+                              controller: e.value,
+                              enabled: !busy,
+                              maxLength: e.key == 'bio'
+                                  ? 2000
+                                  : e.key == 'skills'
+                                  ? 1000
+                                  : e.key == 'nim'
+                                  ? 40
+                                  : 160,
+                              minLines: e.key == 'bio' ? 4 : 1,
+                              maxLines: e.key == 'bio' ? 8 : 1,
+                              textCapitalization: e.key == 'name'
+                                  ? TextCapitalization.words
+                                  : TextCapitalization.sentences,
+                              decoration: InputDecoration(
+                                // External labels avoid theme floating-label overlap.
+                                filled: true,
+                                fillColor: Colors.white,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 18,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                enabledBorder: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(14),
+                                  borderSide: const BorderSide(
+                                    color: Color(0xffd6dfeb),
+                                  ),
+                                ),
+                                counterStyle: const TextStyle(
+                                  fontSize: 12,
+                                  height: 1.5,
+                                ),
+                              ),
                             ),
                           ],
                         ),
-                    ],
-                  ),
-                ),
-              );
-            },
+                      ),
+                    FilledButton(
+                      onPressed: busy
+                          ? null
+                          : () => action(() async {
+                        if (fields['name']!.text.trim().isEmpty) {
+                          throw Exception('Nama wajib diisi.');
+                        }
+                        await service.saveLocal({
+                          for (final e in fields.entries)
+                            e.key: e.value.text.trim(),
+                        });
+                        message =
+                        'Tersimpan lokal. Menunggu sinkronisasi.';
+                        try {
+                          await service.sync();
+                          message = 'Profil tersimpan lokal dan diterima server MySQL.';
+                          await openServerHome();
+                        } catch (e) {
+                          message =
+                          'Draf tersimpan lokal, BELUM tersinkron: ${_error(e)}';
+                        }
+                      }),
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 18),
+                      ),
+                      child: const Text('Simpan & lanjut ke Beranda'),
+                    ),
+                    const SizedBox(height: 18),
+                    OutlinedButton(
+                      onPressed: busy
+                          ? null
+                          : () => action(() async {
+                        await service.sync();
+                        populate();
+                        message = 'Sinkronisasi profil selesai.';
+                        await openServerHome();
+                      }),
+                      style: OutlinedButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(vertical: 16),
+                      ),
+                      child: const Text('Sinkronkan / periksa server'),
+                    ),
+                    const SizedBox(height: 20),
+                    const Divider(),
+                    const SizedBox(height: 8),
+                    if (user['role'] == 'admin')
+                      TextButton(
+                        onPressed: busy ? null : () => action(pendingUsers),
+                        child: const Text('Persetujuan akun server'),
+                      ),
+                    TextButton(
+                      onPressed: busy
+                          ? null
+                          : () => action(() async {
+                        await service.logout();
+                        password.clear();
+                        message = 'Sesi lokal dibuang. Draf profil tetap tersimpan per akun.';
+                      }),
+                      child: const Text('Keluar akun server'),
+                    ),
+                    const SizedBox(height: 16),
+                    const ExpansionTile(
+                      tilePadding: EdgeInsets.zero,
+                      title: Text('Tentang penyimpanan profil'),
+                      children: [
+                        Padding(
+                          padding: EdgeInsets.only(bottom: 16),
+                          child: Text(
+                            'Nama, NIM, skill, dan bio memiliki salinan lokal dan dapat disinkronkan ke server. Status salinan tersedia mengacu pada respons terakhir, bukan koneksi real-time. KRS, Presensi, Nilai, foto dan materi belum disinkronkan. Fitur lama tetap terpisah di mode lokal.',
+                            style: TextStyle(height: 1.5),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                  if (busy) const LinearProgressIndicator(),
+                  if (message.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 16),
+                      child: SelectableText(message),
+                    ),
+                  const SizedBox(height: 12),
+                  if (user != null)
+                    const Text(
+                      'Token hanya di memori; login ulang setelah aplikasi ditutup. Draf profil lokal bukan cadangan terenkripsi.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                ],
+              ),
+            ),
           ),
-      ],
-    ),
-  );
+        ),
+      ),
+    );
+  }
 }
 
-class OnlineMaterials extends StatelessWidget {
-  const OnlineMaterials({super.key, required this.api});
-  final CampusAuthApi api;
+class _Register extends StatefulWidget {
+  const _Register({required this.service, this.setup = false});
+  final bool setup;
+  final ServerAccountService service;
+  @override
+  State<_Register> createState() => _RegisterState();
+}
+
+class _RegisterState extends State<_Register> {
+  final values = {
+    for (final k in [
+      'name',
+      'email',
+      'username',
+      'password',
+      'password_confirmation',
+      'setup_code',
+    ])
+      k: TextEditingController(),
+  };
+  String role = 'Mahasiswa', message = '';
+  bool busy = false, done = false;
+  final formKey = GlobalKey<FormState>();
+  final shown = <String, bool>{};
+  @override
+  void dispose() {
+    for (final c in values.values) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> submit() async {
+    if (busy || !(formKey.currentState?.validate() ?? false)) return;
+    FocusScope.of(context).unfocus();
+    setState(() {
+      busy = true;
+      message = '';
+    });
+    try {
+      await widget.service.call(
+        'POST',
+        widget.setup ? '/setup/admin' : '/register',
+        {
+          if (!widget.setup) 'role': role,
+          for (final e in values.entries)
+            if (widget.setup || e.key != 'setup_code')
+              e.key: e.key.startsWith('password')
+                  ? e.value.text
+                  : e.value.text.trim(),
+        },
+      );
+      values['password']!.clear();
+      values['password_confirmation']!.clear();
+      values['setup_code']!.clear();
+      if (mounted)
+        setState(() {
+          done = true;
+          message = widget.setup
+              ? 'Admin pertama tersimpan di database. Kembali dan login.'
+              : 'Akun tersimpan di database server. Menunggu persetujuan Admin.';
+        });
+    } catch (e) {
+      if (mounted) setState(() => message = _error(e));
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  static const labels = {
+    'name': 'Nama lengkap',
+    'email': 'Email',
+    'username': 'Username',
+    'password': 'Password',
+    'password_confirmation': 'Konfirmasi password',
+    'setup_code': 'Kode penyiapan server',
+  };
+  static const icons = {
+    'name': Icons.badge_outlined,
+    'email': Icons.mail_outline,
+    'username': Icons.person_outline,
+    'password': Icons.lock_outline,
+    'password_confirmation': Icons.lock_outline,
+    'setup_code': Icons.key_outlined,
+  };
+  String? validate(String key, String? input) {
+    final value = input ?? '';
+    if (value.trim().isEmpty) return '${labels[key]} wajib diisi.';
+    if (key == 'email' &&
+        (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]+$').hasMatch(value.trim()) ||
+            value.trim().length > 254))
+      return 'Masukkan alamat email yang valid.';
+    if (key == 'username' &&
+        !RegExp(r'^[a-zA-Z0-9_.-]{3,40}$').hasMatch(value.trim()))
+      return 'Gunakan 3–40 huruf, angka, titik, _ atau -.';
+    if (key == 'name' && value.trim().length > 160)
+      return 'Nama maksimal 160 karakter.';
+    if (key.startsWith('password') && (value.length < 8 || value.length > 128))
+      return 'Password harus 8–128 karakter.';
+    if (key == 'password_confirmation' && value != values['password']!.text)
+      return 'Konfirmasi password tidak sama.';
+    if (key == 'setup_code' && value.trim().length > 256)
+      return 'Kode penyiapan tidak valid.';
+    return null;
+  }
+
+  Widget field(String key) {
+    final secret = key.startsWith('password') || key == 'setup_code';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 22),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            labels[key]!,
+            style: const TextStyle(
+              fontSize: 14,
+              fontWeight: FontWeight.w600,
+              height: 1.4,
+            ),
+          ),
+          const SizedBox(height: 9),
+          TextFormField(
+            controller: values[key],
+            enabled: !busy,
+            validator: (v) => validate(key, v),
+            obscureText: secret && !(shown[key] ?? false),
+            enableSuggestions: !secret,
+            autocorrect: false,
+            keyboardType: key == 'email'
+                ? TextInputType.emailAddress
+                : TextInputType.text,
+            textCapitalization: key == 'name'
+                ? TextCapitalization.words
+                : TextCapitalization.none,
+            textInputAction: key == 'password_confirmation' && !widget.setup
+                ? TextInputAction.done
+                : TextInputAction.next,
+            autofillHints: key == 'name'
+                ? [AutofillHints.name]
+                : key == 'email'
+                ? [AutofillHints.email]
+                : key == 'username'
+                ? [AutofillHints.newUsername]
+                : key.startsWith('password')
+                ? [AutofillHints.newPassword]
+                : null,
+            decoration: InputDecoration(
+              hintText: key == 'password'
+                  ? 'Minimal 8 karakter'
+                  : key == 'password_confirmation'
+                  ? 'Ketik ulang password'
+                  : null,
+              filled: true,
+              fillColor: Colors.white,
+              prefixIcon: Icon(icons[key], size: 22),
+              suffixIcon: secret
+                  ? IconButton(
+                tooltip: (shown[key] ?? false)
+                    ? 'Sembunyikan'
+                    : 'Tampilkan',
+                onPressed: busy
+                    ? null
+                    : () => setState(
+                      () => shown[key] = !(shown[key] ?? false),
+                ),
+                icon: Icon(
+                  (shown[key] ?? false)
+                      ? Icons.visibility_off_outlined
+                      : Icons.visibility_outlined,
+                  size: 22,
+                ),
+              )
+                  : null,
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 18,
+              ),
+              errorMaxLines: 3,
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+              ),
+              enabledBorder: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(14),
+                borderSide: const BorderSide(color: Color(0xffd6dfeb)),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
-  Widget build(BuildContext context) => LocalTaskScreen(
-    api: api,
-    legacyBuilder: (_) => LegacyOnlineMaterials(api: api),
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.setup ? 'Admin pertama' : 'Buat akun')),
+    body: SafeArea(
+      child: SingleChildScrollView(
+        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 500),
+            child: Form(
+              key: formKey,
+              child: AutofillGroup(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    if (done) ...[
+                      const SizedBox(height: 24),
+                      const Icon(
+                        Icons.check_circle_outline,
+                        size: 64,
+                        color: Color(0xff23734b),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        widget.setup
+                            ? 'Admin berhasil dibuat'
+                            : 'Pendaftaran terkirim',
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 14),
+                      Text(
+                        message,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(height: 1.5),
+                      ),
+                      const SizedBox(height: 28),
+                      FilledButton(
+                        onPressed: () => Navigator.pop(context),
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 18),
+                        ),
+                        child: const Text('Kembali ke login'),
+                      ),
+                    ] else ...[
+                      Container(
+                        alignment: Alignment.centerLeft,
+                        child: Container(
+                          padding: const EdgeInsets.all(14),
+                          decoration: BoxDecoration(
+                            color: const Color(0xffe8eef6),
+                            borderRadius: BorderRadius.circular(16),
+                          ),
+                          child: Icon(
+                            widget.setup
+                                ? Icons.admin_panel_settings_outlined
+                                : Icons.person_add_alt_outlined,
+                            size: 32,
+                            color: const Color(0xff143259),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        widget.setup
+                            ? 'Siapkan Admin pertama'
+                            : 'Daftar Smart Campus',
+                        style: const TextStyle(
+                          fontSize: 26,
+                          fontWeight: FontWeight.w700,
+                          height: 1.25,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      Text(
+                        widget.setup
+                            ? 'Khusus pengelola server yang belum memiliki Admin. Siapkan kode penyiapan rahasia.'
+                            : 'Lengkapi data Anda. Akun Mahasiswa dan Dosen memerlukan persetujuan Admin.',
+                        style: const TextStyle(height: 1.5),
+                      ),
+                      const SizedBox(height: 28),
+                      for (final key in values.keys.where(
+                            (k) => widget.setup || k != 'setup_code',
+                      ))
+                        field(key),
+                      if (!widget.setup) ...[
+                        const Text(
+                          'Daftar sebagai',
+                          style: TextStyle(
+                            fontSize: 14,
+                            fontWeight: FontWeight.w600,
+                            height: 1.4,
+                          ),
+                        ),
+                        const SizedBox(height: 9),
+                        DropdownButtonFormField<String>(
+                          initialValue: role,
+                          isExpanded: true,
+                          decoration: InputDecoration(
+                            filled: true,
+                            fillColor: Colors.white,
+                            prefixIcon: const Icon(Icons.school_outlined),
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 18,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                            ),
+                            enabledBorder: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(14),
+                              borderSide: const BorderSide(
+                                color: Color(0xffd6dfeb),
+                              ),
+                            ),
+                          ),
+                          items: const [
+                            DropdownMenuItem(
+                              value: 'Mahasiswa',
+                              child: Text('Mahasiswa'),
+                            ),
+                            DropdownMenuItem(
+                              value: 'Dosen',
+                              child: Text('Dosen'),
+                            ),
+                          ],
+                          onChanged: busy
+                              ? null
+                              : (v) => setState(() => role = v!),
+                        ),
+                        const SizedBox(height: 10),
+                        const Text(
+                          'Role dan status akun akan diverifikasi oleh server.',
+                          style: TextStyle(fontSize: 12, height: 1.4),
+                        ),
+                      ],
+                      const SizedBox(height: 28),
+                      FilledButton(
+                        onPressed: busy ? null : submit,
+                        style: FilledButton.styleFrom(
+                          padding: const EdgeInsets.symmetric(vertical: 18),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                        ),
+                        child: Text(
+                          busy
+                              ? 'Mengirim…'
+                              : widget.setup
+                              ? 'Buat Admin pertama'
+                              : 'Daftar akun',
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      if (busy) const LinearProgressIndicator(),
+                      if (message.isNotEmpty)
+                        Container(
+                          margin: const EdgeInsets.only(top: 12),
+                          padding: const EdgeInsets.all(16),
+                          decoration: BoxDecoration(
+                            color: Theme.of(context).colorScheme.errorContainer,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          child: SelectableText(
+                            message,
+                            style: TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onErrorContainer,
+                              height: 1.4,
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 8),
+                      TextButton(
+                        onPressed: busy ? null : () => Navigator.pop(context),
+                        child: const Text('Sudah punya akun? Masuk'),
+                      ),
+                      const SizedBox(height: 12),
+                      const Row(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Icon(Icons.lock_outline, size: 16),
+                          SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              'Memerlukan koneksi server. Password tidak disimpan dalam draf lokal.',
+                              style: TextStyle(fontSize: 12, height: 1.5),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    ),
   );
 }

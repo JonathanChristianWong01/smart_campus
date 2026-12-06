@@ -1,9 +1,12 @@
 import 'dart:async';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:open_filex/open_filex.dart';
 import 'package:url_launcher/url_launcher.dart';
+
 import '../services/campus_auth_api.dart';
 import '../services/pustaka_store.dart';
 import '../services/pustaka_policy.dart';
@@ -24,7 +27,10 @@ class _PustakaScreenState extends State<PustakaScreen>
   final _query = TextEditingController();
   Timer? _timer;
   Map<String, dynamic>? _data;
-  String _section = 'Koleksi';
+  String _section = 'Katalog';
+  String _category = 'Semua';
+  bool _availableOnly = false;
+  bool _detailOpen = false;
   bool _busy = false, _enabled = false;
   String? _error, _noticeError;
   static const _navy = Color(0xFF102D50), _gold = Color(0xFFFFD34E);
@@ -95,8 +101,7 @@ class _PustakaScreenState extends State<PustakaScreen>
       } catch (_) {
         if (mounted) {
           setState(
-                () => _noticeError =
-            'Pengingat sistem belum tersedia. Notifikasi dalam aplikasi tetap dapat dibaca.',
+                () => _noticeError = 'Pengingat sistem belum tersedia. Notifikasi dalam aplikasi tetap dapat dibaca.',
           );
         }
       }
@@ -122,6 +127,9 @@ class _PustakaScreenState extends State<PustakaScreen>
     try {
       await op();
       _message('Data Pustaka tersimpan lokal.');
+      if (_detailOpen && mounted && Navigator.of(context).canPop()) {
+        Navigator.of(context).pop();
+      }
     } catch (e) {
       _message(e);
     } finally {
@@ -267,7 +275,7 @@ class _PustakaScreenState extends State<PustakaScreen>
     final rate = settings['fineEnabled'] == true ? settings['rate'] as int : 0;
     if (await _confirm(
       'Setujui peminjaman?',
-      '${loan['title']}\nPeminjam: ${loan['borrowerName']}\nJatuh tempo ${pustakaDate(date)} (inklusif).\nDenda ${pustakaRupiah(rate)}/hari kalender setelah jatuh tempo. Tarif disalin ke pinjaman ini.',
+      '${loan['title']}\nPeminjam: ${loan['borrowerName']}\nDurasi ${date.difference(today).inDays.clamp(1, 60)} hari sejak buku benar-benar diambil. Kode pengambilan dibuat setelah persetujuan.\nDenda ${pustakaRupiah(rate)}/hari kalender setelah jatuh tempo. Tarif disalin ke pinjaman ini.',
     )) {
       if (mounted) {
         await _act(() => _store!.approveLoan(loan['id'] as String, date));
@@ -441,14 +449,15 @@ class _PustakaScreenState extends State<PustakaScreen>
   Widget _card(List<Widget> children) => Card(
     margin: const EdgeInsets.only(bottom: 12),
     child: Padding(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.all(18),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: children,
       ),
     ),
   );
-  Widget _item(Map item) => _card([
+  Widget _item(Map item, {bool detail = false}) => _card([
+    if (detail) ...[_cover(item, large: true), const SizedBox(height: 16)],
     Text(
       item['title'] as String,
       style: const TextStyle(
@@ -457,7 +466,20 @@ class _PustakaScreenState extends State<PustakaScreen>
         color: _navy,
       ),
     ),
-    Text('${item['type']} • ${item['source']} • ${item['year'] ?? ''}'),
+    const SizedBox(height: 8),
+    Text('${item['category'] ?? 'Umum'} • ${item['year'] ?? ''}'),
+    if (detail) ...[
+      const SizedBox(height: 12),
+      Text('ISBN: ${item['isbn'] ?? '-'}'),
+      Text('Penerbit: ${item['publisher'] ?? '-'}'),
+      Text('Rak: ${item['shelf'] ?? '-'}'),
+      const SizedBox(height: 12),
+      Text(
+        '${item['description'] ?? 'Belum ada deskripsi.'}',
+        style: const TextStyle(height: 1.5),
+      ),
+      const SizedBox(height: 12),
+    ],
     if ('${item['author']}'.isNotEmpty) Text('${item['author']}'),
     Text(
       '${pustakaStatus(item['status'] as String)} • Tersedia ${item['available']}/${item['copies']} unit',
@@ -465,14 +487,23 @@ class _PustakaScreenState extends State<PustakaScreen>
     if ('${item['reason']}'.isNotEmpty) Text('Catatan: ${item['reason']}'),
     Wrap(
       children: [
+        if (!detail)
+          _button(
+            'Detail buku',
+                () => _details(item),
+            icon: Icons.info_outline,
+          ),
+        if (_admin) _button('Edit data buku', () => _editBook(item)),
+        if (_admin)
+          _button('Sampul', () => _coverBook(item), icon: Icons.image_outlined),
         if ('${item['url']}'.isNotEmpty)
           _button(
             'Referensi',
                 () => _open(pustakaHttps(item['url'] as String)),
             icon: Icons.open_in_new,
           ),
-        if (item['status'] == 'approved')
-          _button('Ajukan pinjam', () async {
+        if (item['status'] == 'approved' && (item['available'] as int) > 0)
+          _button('Pinjam buku', () async {
             final s = _data!['settings'] as Map;
             if (await _confirm(
               'Ajukan peminjaman?',
@@ -509,9 +540,10 @@ class _PustakaScreenState extends State<PustakaScreen>
   Widget _loan(Map loan) {
     final own = loan['borrower'] == _actor;
     final fine = loan['fine'] as int;
-    final payments = _rows(
-      'payments',
-    ).where((p) => p['loan'] == loan['id']).toList().reversed;
+    final payments = _rows('payments')
+        .where((p) => p['loan'] == loan['id'])
+        .toList()
+        .reversed;
     return _card([
       Text(
         loan['title'] as String,
@@ -524,6 +556,28 @@ class _PustakaScreenState extends State<PustakaScreen>
       Text(
         '${loan['id']} • ${loan['borrowerName']} • ${pustakaStatus(loan['status'] as String)}',
       ),
+      const SizedBox(height: 10),
+      if (['approved', 'ready'].contains(loan['status'])) ...[
+        SelectableText(
+          'Kode pengambilan: ${loan['pickupCode'] ?? '-'}',
+          style: const TextStyle(
+            fontWeight: FontWeight.bold,
+            fontSize: 18,
+            letterSpacing: 1,
+          ),
+        ),
+        Text(
+          'Durasi ${loan['loanDays'] ?? 7} hari dimulai saat petugas menyerahkan buku.',
+        ),
+        const SizedBox(height: 10),
+      ],
+      if (loan['due'] != null &&
+          ['borrowed', 'return_requested'].contains(loan['status']))
+        Text(
+          pustakaLateDays(loan['due'] as String, DateTime.now()) > 0
+              ? 'Terlambat ${pustakaLateDays(loan['due'] as String, DateTime.now())} hari'
+              : 'Sisa ${DateTime.parse(loan['due'] as String).difference(DateUtils.dateOnly(DateTime.now())).inDays} hari',
+        ),
       if (loan['due'] != null)
         Text(
           'Jatuh tempo ${loan['due']} • Tarif ${pustakaRupiah(loan['fineEnabled'] == true ? loan['rate'] as int : 0)}/hari',
@@ -543,13 +597,42 @@ class _PustakaScreenState extends State<PustakaScreen>
           'Denda masih berjalan sampai tanggal pengembalian aktual dikonfirmasi Admin.',
           style: TextStyle(fontSize: 12),
         ),
+      if (loan['extensionStatus'] != null)
+        Text(
+          'Perpanjangan: ${pustakaStatus(loan['extensionStatus'] as String)} • ${loan['extensionReason'] ?? ''}',
+        ),
       Wrap(
+        spacing: 8,
+        runSpacing: 8,
         children: [
+          if (own &&
+              loan['status'] == 'borrowed' &&
+              loan['extensionStatus'] != 'pending')
+            _button(
+              'Ajukan perpanjangan',
+                  () => _act(() => _store!.requestExtension(loan['id'] as String)),
+            ),
+          if (_admin &&
+              loan['status'] == 'borrowed' &&
+              loan['extensionStatus'] == 'pending') ...[
+            _button('Setujui perpanjangan', () => _extension(loan, true)),
+            _button('Tolak perpanjangan', () => _extension(loan, false)),
+          ],
           if (_admin && loan['status'] == 'requested') ...[
             _button('Setujui', () => _approveLoan(loan)),
             _button('Tolak', () => _rejectLoan(loan)),
           ],
-          if (own && loan['status'] == 'requested')
+          if (_admin && loan['status'] == 'approved')
+            _button(
+              'Tandai siap diambil',
+                  () => _act(() => _store!.readyLoan(loan['id'] as String)),
+            ),
+          if (_admin && loan['status'] == 'ready')
+            _button('Konfirmasi pengambilan', () => _collect(loan)),
+          if (_admin && ['approved', 'ready'].contains(loan['status']))
+            _button('Lepas reservasi', () => _release(loan)),
+          if (own &&
+              ['requested', 'approved', 'ready'].contains(loan['status']))
             _button(
               'Batalkan',
                   () => _act(() => _store!.cancelLoan(loan['id'] as String)),
@@ -599,252 +682,602 @@ class _PustakaScreenState extends State<PustakaScreen>
     ]);
   }
 
+  Widget _cover(Map item, {bool large = false}) {
+    final path = item['cover'];
+    final size = large ? 180.0 : 72.0;
+    Widget fallback() => Container(
+      width: large ? double.infinity : size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: const Color(0xffe8eef6),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Icon(
+        Icons.menu_book_outlined,
+        size: large ? 64 : 32,
+        color: _navy,
+      ),
+    );
+    if (path is! String || path.isEmpty) return fallback();
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(14),
+      child: Image.file(
+        File(path),
+        width: large ? double.infinity : size,
+        height: size,
+        fit: BoxFit.contain,
+        cacheWidth: large ? 640 : 200,
+        errorBuilder: (_, e, st) => fallback(),
+      ),
+    );
+  }
+
+  Future<void> _details(Map item) async {
+    _detailOpen = true;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: const Text('Detail buku')),
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(20),
+              children: [_item(item, detail: true)],
+            ),
+          ),
+        ),
+      ),
+    );
+    _detailOpen = false;
+    if (mounted) await _refresh();
+  }
+
+  Future<void> _editBook([Map? book]) async {
+    final input = <String, String>{
+      for (final k in [
+        'title',
+        'author',
+        'year',
+        'isbn',
+        'category',
+        'publisher',
+        'shelf',
+        'description',
+      ])
+        k: '${book?[k] ?? (k == 'category' ? 'Umum' : '')}',
+      'copies': '${book?['copies'] ?? 1}',
+    };
+    final v = await _form(
+      book == null ? 'Tambah buku perpustakaan' : 'Edit data buku',
+      input,
+      {
+        'title': 'Judul buku',
+        'author': 'Penulis',
+        'isbn': 'ISBN (opsional, 10/13 karakter)',
+        'category': 'Kategori',
+        'publisher': 'Penerbit',
+        'year': 'Tahun terbit',
+        'shelf': 'Lokasi rak',
+        'description': 'Deskripsi / ringkasan',
+        'copies': 'Total eksemplar (termasuk yang dipinjam)',
+      },
+    );
+    if (v != null && mounted)
+      await _act(
+            () => _store!.saveBook(
+          id: book?['id'] as String?,
+          input: v,
+          copies: int.tryParse(v['copies'] ?? '') ?? -1,
+        ),
+      );
+  }
+
+  Future<void> _coverBook(Map book) async {
+    final picked = await FilePicker.platform.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: ['jpg', 'jpeg', 'png'],
+    );
+    final path = picked?.files.single.path;
+    if (path != null && mounted)
+      await _act(() => _store!.setCover(book['id'] as String, path));
+  }
+
+  Future<void> _collect(Map loan) async {
+    final values = await _form(
+      'Verifikasi kode pengambilan',
+      {'code': ''},
+      {'code': 'Kode yang ditunjukkan peminjam'},
+    );
+    if (values != null && mounted)
+      await _act(
+            () => _store!.collectLoan(loan['id'] as String, values['code'] ?? ''),
+      );
+  }
+
+  Future<void> _release(Map loan) async {
+    final v = await _form(
+      'Lepas reservasi',
+      {'reason': ''},
+      {'reason': 'Alasan pembatalan'},
+    );
+    if (v != null && mounted)
+      await _act(
+            () =>
+            _store!.releaseReservation(loan['id'] as String, v['reason'] ?? ''),
+      );
+  }
+
+  Future<void> _extension(Map loan, bool approve) async {
+    if (approve) {
+      final old = DateTime.parse(loan['due'] as String);
+      final next = await _date(
+        first: old.add(const Duration(days: 1)),
+        last: old.add(const Duration(days: 30)),
+        initial: old.add(const Duration(days: 7)),
+      );
+      if (next != null && mounted)
+        await _act(
+              () => _store!.reviewExtension(loan['id'] as String, true, due: next),
+        );
+    } else {
+      final v = await _form(
+        'Tolak perpanjangan',
+        {'reason': ''},
+        {'reason': 'Alasan penolakan'},
+      );
+      if (v != null && mounted)
+        await _act(
+              () => _store!.reviewExtension(
+            loan['id'] as String,
+            false,
+            reason: v['reason'] ?? '',
+          ),
+        );
+    }
+  }
+
+  Widget _bookTile(Map item) => Card(
+    margin: const EdgeInsets.only(bottom: 14),
+    child: InkWell(
+      borderRadius: BorderRadius.circular(16),
+      onTap: _busy ? null : () => _details(item),
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _cover(item),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${item['title']}',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 16,
+                      height: 1.4,
+                    ),
+                  ),
+                  const SizedBox(height: 6),
+                  Text('${item['category'] ?? 'Umum'} • ${item['year'] ?? ''}'),
+                  const SizedBox(height: 8),
+                  Text(
+                    item['status'] == 'approved'
+                        ? ((item['available'] as int) > 0
+                        ? 'Tersedia ${item['available']} eksemplar'
+                        : 'Stok habis / sedang dipinjam atau direservasi')
+                        : pustakaStatus(item['status'] as String),
+                    style: TextStyle(
+                      color: (item['available'] as int) > 0
+                          ? const Color(0xff22724e)
+                          : _navy,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(Icons.chevron_right, color: _navy),
+          ],
+        ),
+      ),
+    ),
+  );
   @override
   Widget build(BuildContext context) {
-    if (_store == null) {
+    if (_store == null)
       return const Center(
         child: Padding(
           padding: EdgeInsets.all(24),
           child: Text(
-            'Sesi login Pustaka belum terhubung. Jalankan installer agar HomeShell menerima api dari LoginGate. Tidak ada pilihan role manual.',
+            'Pustaka lokal memerlukan sesi akun lokal. Mode server tidak dicampur dengan akun lokal.',
           ),
         ),
       );
-    }
     final unread = _rows('notices').where((n) => n['read'] != true).length;
-    final items = _rows('items')
+    final all = _rows('items');
+    final categories =
+    all.map((i) => '${i['category'] ?? 'Umum'}').toSet().toList()..sort();
+    final items = all.where((i) {
+      final searchable =
+      '${i['title']} ${i['author']} ${i['category'] ?? 'Umum'} ${i['isbn'] ?? ''}'
+          .toLowerCase();
+      return searchable.contains(_query.text.toLowerCase().trim()) &&
+          (_category == 'Semua' || (i['category'] ?? 'Umum') == _category) &&
+          (!_availableOnly ||
+              (i['status'] == 'approved' && (i['available'] as int) > 0));
+    }).toList();
+    final featured = all.where((i) => i['status'] == 'approved').toList()
+      ..sort(
+            (a, b) => (b['loanCount'] as int? ?? 0).compareTo(
+          a['loanCount'] as int? ?? 0,
+        ),
+      );
+    final active = _rows('loans')
         .where(
-          (i) => '${i['title']} ${i['author']} ${i['source']}'
-          .toLowerCase()
-          .contains(_query.text.toLowerCase()),
+          (l) => [
+        'requested',
+        'approved',
+        'ready',
+        'borrowed',
+        'return_requested',
+      ].contains(l['status']),
+    )
+        .toList()
+        .reversed;
+    final history = _rows('loans')
+        .where(
+          (l) => ['returned', 'cancelled', 'rejected'].contains(l['status']),
     )
         .toList()
         .reversed;
     return Scaffold(
-      backgroundColor: const Color(0xFFF3F6FA),
-      floatingActionButton: _data == null
-          ? null
-          : FloatingActionButton.extended(
-        onPressed: _busy ? null : _addItem,
-        backgroundColor: _navy,
-        foregroundColor: _gold,
-        icon: const Icon(Icons.add),
-        label: const Text('Buku / jurnal'),
-      ),
-      body: RefreshIndicator(
-        onRefresh: _refresh,
-        child: ListView(
-          padding: const EdgeInsets.fromLTRB(16, 16, 16, 96),
-          children: [
-            const Text(
-              'Pustaka Kampus',
-              style: TextStyle(
-                fontSize: 23,
-                fontWeight: FontWeight.w900,
-                color: _navy,
-              ),
-            ),
-            const Text(
-              'Referensi • Peminjaman • Pengembalian • Denda',
-              style: TextStyle(color: _navy),
-            ),
-            const SizedBox(height: 8),
-            const Text(
-              'Lokal satu HP, bukan layanan pinjam resmi Google Scholar/SINTA atau akses jurnal berbayar. Semua akun menggunakan data pada instalasi ini.',
-              style: TextStyle(fontSize: 12),
-            ),
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    _admin
-                        ? 'Petugas: Admin'
-                        : 'Akun: ${_data?['actor']['username'] ?? 'memuat…'}',
-                  ),
+      backgroundColor: const Color(0xfff3f6fa),
+      body: SafeArea(
+        child: RefreshIndicator(
+          onRefresh: _refresh,
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
+            children: [
+              Container(
+                padding: const EdgeInsets.all(20),
+                decoration: BoxDecoration(
+                  color: _navy,
+                  borderRadius: BorderRadius.circular(20),
                 ),
-                IconButton(
-                  tooltip: 'Muat ulang',
-                  onPressed: _busy ? null : _refresh,
-                  icon: const Icon(Icons.refresh),
-                ),
-              ],
-            ),
-            if (_busy) const LinearProgressIndicator(),
-            if (_error != null)
-              SelectableText(
-                _error!,
-                style: const TextStyle(color: Colors.red),
-              ),
-            if (_noticeError != null)
-              Text(
-                _noticeError!,
-                style: const TextStyle(fontSize: 12, color: Colors.deepOrange),
-              ),
-            if (_data != null) ...[
-              Wrap(
-                spacing: 6,
-                children: [
-                  for (final section in [
-                    'Koleksi',
-                    'Pinjaman',
-                    'Notifikasi',
-                    if (_admin) 'Pengelolaan',
-                  ])
-                    ChoiceChip(
-                      selected: _section == section,
-                      label: Text(
-                        section == 'Notifikasi'
-                            ? 'Notifikasi ($unread)'
-                            : section,
-                      ),
-                      onSelected: _busy
-                          ? null
-                          : (_) => setState(() => _section = section),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        const Icon(
+                          Icons.local_library_outlined,
+                          color: _gold,
+                          size: 30,
+                        ),
+                        const SizedBox(width: 12),
+                        const Expanded(
+                          child: Text(
+                            'Pustaka Kampus',
+                            style: TextStyle(
+                              fontSize: 23,
+                              fontWeight: FontWeight.w700,
+                              color: Colors.white,
+                            ),
+                          ),
+                        ),
+                        IconButton(
+                          tooltip: 'Muat ulang',
+                          onPressed: _busy ? null : _refresh,
+                          icon: const Icon(Icons.refresh, color: Colors.white),
+                        ),
+                      ],
                     ),
-                ],
+                    const SizedBox(height: 10),
+                    const Text(
+                      'Temukan buku, ajukan pinjaman, dan pantau pengembalian.',
+                      style: TextStyle(color: Colors.white, height: 1.5),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      _admin
+                          ? 'Admin • Mode lokal'
+                          : '${_data?['actor']['username'] ?? 'Memuat…'} • Mode lokal',
+                      style: const TextStyle(color: Color(0xffd3dfed)),
+                    ),
+                  ],
+                ),
               ),
               const SizedBox(height: 12),
-              if (_section == 'Koleksi') ...[
-                _card([
-                  const Text(
-                    'Temukan referensi',
-                    style: TextStyle(fontWeight: FontWeight.bold, color: _navy),
+              const Text(
+                'Data pada HP ini, bukan sinkron MySQL. Akun lokal dan server tetap terpisah.',
+                style: TextStyle(fontSize: 12, height: 1.5),
+              ),
+              const SizedBox(height: 20),
+              if (_busy) const LinearProgressIndicator(),
+              if (_error != null)
+                Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 12),
+                  child: SelectableText(
+                    _error!,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
                   ),
+                ),
+              if (_noticeError != null)
+                Text(
+                  _noticeError!,
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Colors.deepOrange,
+                  ),
+                ),
+              if (_data != null) ...[
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final section in [
+                      'Katalog',
+                      'Pinjaman',
+                      'Riwayat',
+                      'Notifikasi',
+                      if (_admin) 'Pengelolaan',
+                    ])
+                      ChoiceChip(
+                        selected: _section == section,
+                        label: Text(
+                          section == 'Pinjaman'
+                              ? (_admin ? 'Transaksi' : 'Pinjaman Saya')
+                              : section == 'Notifikasi'
+                              ? 'Notifikasi ($unread)'
+                              : section,
+                        ),
+                        onSelected: _busy
+                            ? null
+                            : (_) => setState(() => _section = section),
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 20),
+                if (_section == 'Katalog') ...[
                   TextField(
                     controller: _query,
                     onChanged: (_) => setState(() {}),
-                    decoration: const InputDecoration(
-                      labelText: 'Judul / topik / penulis',
-                      prefixIcon: Icon(Icons.search),
+                    decoration: InputDecoration(
+                      hintText: 'Cari judul, kategori, penulis, ISBN',
+                      prefixIcon: const Icon(Icons.search),
+                      filled: true,
+                      fillColor: Colors.white,
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
                     ),
                   ),
-                  Wrap(
-                    children: [
-                      _button(
-                        'Google Scholar',
-                            () => _open(pustakaScholar(_query.text)),
-                        icon: Icons.travel_explore,
+                  const SizedBox(height: 16),
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: Row(
+                      children: [
+                        for (final category in ['Semua', ...categories])
+                          Padding(
+                            padding: const EdgeInsets.only(right: 8),
+                            child: FilterChip(
+                              label: Text(category),
+                              selected: _category == category,
+                              onSelected: (_) =>
+                                  setState(() => _category = category),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Hanya buku tersedia'),
+                    value: _availableOnly,
+                    onChanged: (v) =>
+                        setState(() => _availableOnly = v ?? false),
+                    controlAffinity: ListTileControlAffinity.leading,
+                  ),
+                  if (featured.isNotEmpty &&
+                      _query.text.trim().isEmpty &&
+                      _category == 'Semua' &&
+                      !_availableOnly) ...[
+                    const SizedBox(height: 12),
+                    const Text(
+                      'Pilihan koleksi',
+                      style: TextStyle(
+                        fontSize: 20,
+                        fontWeight: FontWeight.w700,
                       ),
-                      _button(
-                        'SINTA Jurnal',
-                            () => _open(pustakaSinta()),
-                        icon: Icons.public,
+                    ),
+                    const SizedBox(height: 12),
+                    for (final book in featured.take(2)) _bookTile(book),
+                  ],
+                  const SizedBox(height: 12),
+                  Text(
+                    'Seluruh koleksi (${items.length})',
+                    style: const TextStyle(
+                      fontSize: 20,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  if (items.isEmpty)
+                    _card([
+                      const Text(
+                        'Belum ada buku yang cocok. Admin dapat mengisi katalog melalui Pengelolaan.',
+                      ),
+                    ]),
+                  for (final item in items) _bookTile(item),
+                  const SizedBox(height: 16),
+                  _card([
+                    Text(
+                      _admin
+                          ? 'Ringkasan transaksi lokal'
+                          : 'Ringkasan pinjaman saya',
+                      style: const TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '${active.length} pengajuan/reservasi/pinjaman aktif • ${history.length} riwayat selesai',
+                    ),
+                  ]),
+                  ExpansionTile(
+                    tilePadding: EdgeInsets.zero,
+                    title: const Text('Referensi ilmiah & usulan koleksi'),
+                    children: [
+                      const Text(
+                        'Scholar/SINTA dibuka di browser resmi; bukan sumber stok perpustakaan.',
+                      ),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          _button(
+                            'Google Scholar',
+                                () => _open(pustakaScholar(_query.text)),
+                          ),
+                          _button('SINTA', () => _open(pustakaSinta())),
+                          _button('Usulkan buku/jurnal', _addItem),
+                        ],
                       ),
                     ],
                   ),
+                ],
+                if (_section == 'Pinjaman') ...[
                   const Text(
-                    'Pencarian dibuka di browser resmi. Kembali ke aplikasi lalu masukkan judul dan tautan yang dipilih. Tidak ada scraping atau klaim hasil langsung dari Scholar/SINTA.',
-                    style: TextStyle(fontSize: 12),
+                    'Persetujuan mencadangkan stok. Buku mulai dipinjam dan tenggat dimulai setelah petugas memverifikasi kode pengambilan.',
+                    style: TextStyle(height: 1.5),
                   ),
-                ]),
-                if (items.isEmpty)
-                  const Text(
-                    'Belum ada koleksi cocok. Tambahkan buku/jurnal, lalu tunggu validasi Admin.',
-                  ),
-                for (final item in items) _item(item),
-              ],
-              if (_section == 'Pinjaman') ...[
-                const Text(
-                  'Admin melihat seluruh pinjaman; akun lain hanya pinjaman sendiri. Jatuh tempo inklusif, denda per hari kalender mulai hari berikutnya.',
-                  style: TextStyle(fontSize: 12),
-                ),
-                const SizedBox(height: 10),
-                if (_rows('loans').isEmpty)
-                  const Text('Belum ada pengajuan peminjaman.'),
-                for (final loan in _rows('loans').reversed) _loan(loan),
-              ],
-              if (_section == 'Notifikasi') ...[
-                _card([
-                  Text(
-                    'Pengingat HP: ${_enabled ? 'aktif' : 'nonaktif / izin belum diberikan'}',
-                  ),
-                  const Text(
-                    'Notifikasi layar kunci bersifat umum, tanpa nama/judul/denda. Ini satu HP bersama, bukan push ke HP akun lain. Android dapat menunda pengingat.',
-                    style: TextStyle(fontSize: 12),
-                  ),
-                  Wrap(
-                    children: [
-                      _button(
-                        'Aktifkan / minta izin',
-                            () async {
+                  const SizedBox(height: 16),
+                  if (active.isEmpty)
+                    _card([const Text('Tidak ada pinjaman aktif.')]),
+                  for (final loan in active) _loan(loan),
+                ],
+                if (_section == 'Riwayat') ...[
+                  if (history.isEmpty) const Text('Belum ada riwayat.'),
+                  for (final loan in history) _loan(loan),
+                ],
+                if (_section == 'Notifikasi') ...[
+                  _card([
+                    Text(
+                      'Pengingat HP: ${_enabled ? 'aktif' : 'nonaktif / izin belum diberikan'}',
+                    ),
+                    const Text(
+                      'Notifikasi layar kunci bersifat umum, tanpa nama/judul/denda. Ini satu HP bersama, bukan push ke HP akun lain. Android dapat menunda pengingat.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    Wrap(
+                      children: [
+                        _button('Aktifkan / minta izin', () async {
                           try {
                             final ok = await _notifications.request();
                             if (mounted) {
                               setState(() => _enabled = ok);
                               _message(
-                                ok
-                                    ? 'Pengingat diaktifkan.'
-                                    : 'Izin tidak diberikan atau diblokir. Periksa pengaturan notifikasi Android.',
+                                ok ? 'Pengingat diaktifkan.' : 'Izin tidak diberikan atau diblokir. Periksa pengaturan notifikasi Android.',
                               );
                               await _refresh();
                             }
                           } catch (e) {
                             _message(e);
                           }
-                        },
-                        icon: Icons.notifications_active_outlined,
-                      ),
-                      _button('Nonaktifkan', () async {
-                        try {
-                          await _notifications.disable();
-                          if (mounted) {
-                            setState(() => _enabled = false);
+                        }, icon: Icons.notifications_active_outlined),
+                        _button('Nonaktifkan', () async {
+                          try {
+                            await _notifications.disable();
+                            if (mounted) {
+                              setState(() => _enabled = false);
+                            }
+                          } catch (e) {
+                            _message(e);
                           }
-                        } catch (e) {
-                          _message(e);
-                        }
-                      }),
-                      _button(
-                        'Tandai dibaca',
-                            () => _act(() => _store!.markRead()),
-                      ),
-                    ],
-                  ),
-                ]),
-                if (_rows('notices').isEmpty)
-                  const Text('Belum ada notifikasi untuk akun ini.'),
-                for (final n in _rows('notices').reversed)
-                  _card([
-                    Text(
-                      n['body'] as String,
-                      style: TextStyle(
-                        fontWeight: n['read'] == true
-                            ? FontWeight.normal
-                            : FontWeight.bold,
-                      ),
+                        }),
+                        _button(
+                          'Tandai dibaca',
+                              () => _act(() => _store!.markRead()),
+                        ),
+                      ],
                     ),
-                    Text('${n['at']}', style: const TextStyle(fontSize: 11)),
                   ]),
-              ],
-              if (_section == 'Pengelolaan' && _admin) ...[
-                _card([
-                  Text('Durasi default: ${_data!['settings']['days']} hari'),
-                  Text(
-                    'Denda: ${_data!['settings']['fineEnabled'] == true ? 'aktif' : 'nonaktif'} • ${pustakaRupiah(_data!['settings']['rate'] as int)}/hari',
+                  if (_rows('notices').isEmpty)
+                    const Text('Belum ada notifikasi untuk akun ini.'),
+                  for (final n in _rows('notices').reversed)
+                    _card([
+                      Text(
+                        n['body'] as String,
+                        style: TextStyle(
+                          fontWeight: n['read'] == true
+                              ? FontWeight.normal
+                              : FontWeight.bold,
+                        ),
+                      ),
+                      Text('${n['at']}', style: const TextStyle(fontSize: 11)),
+                    ]),
+                ],
+
+                if (_section == 'Pengelolaan' && _admin) ...[
+                  FilledButton.icon(
+                    onPressed: _busy ? null : () => _editBook(),
+                    icon: const Icon(Icons.add),
+                    label: const Text('Tambah buku katalog'),
                   ),
+                  const SizedBox(height: 16),
+                  _card([
+                    const Text(
+                      'Ringkasan laporan lokal',
+                      style: TextStyle(fontWeight: FontWeight.bold),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      'Koleksi: ${all.length} • Aktif: ${active.length} • Riwayat: ${history.length}',
+                    ),
+                    Text(
+                      'Terlambat: ${_rows('loans').where((l) => ['borrowed', 'return_requested'].contains(l['status']) && l['due'] != null && pustakaLateDays(l['due'] as String, DateTime.now()) > 0).length}',
+                    ),
+                    const Text(
+                      'Denda berjalan adalah estimasi, bukan saldo pembayaran otomatis.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                  ]),
+                  const SizedBox(height: 8),
+                  for (final item in all) _item(item),
+                ],
+                if (_section == 'Pengelolaan' && _admin) ...[
+                  _card([
+                    Text('Durasi default: ${_data!['settings']['days']} hari'),
+                    Text(
+                      'Denda: ${_data!['settings']['fineEnabled'] == true ? 'aktif' : 'nonaktif'} • ${pustakaRupiah(_data!['settings']['rate'] as int)}/hari',
+                    ),
+                    const Text(
+                      'Awal instalasi: denda nonaktif. Tarif disalin saat pinjaman disetujui; perubahan tidak menghitung ulang pinjaman lama.',
+                      style: TextStyle(fontSize: 12),
+                    ),
+                    _button(
+                      'Atur kebijakan & pembayaran',
+                      _settings,
+                      icon: Icons.settings,
+                    ),
+                  ]),
                   const Text(
-                    'Awal instalasi: denda nonaktif. Tarif disalin saat pinjaman disetujui; perubahan tidak menghitung ulang pinjaman lama.',
-                    style: TextStyle(fontSize: 12),
+                    'Audit tindakan terakhir (lokal, bukan audit antimanipulasi)',
+                    style: TextStyle(fontWeight: FontWeight.bold),
                   ),
-                  _button(
-                    'Atur kebijakan & pembayaran',
-                    _settings,
-                    icon: Icons.settings,
-                  ),
-                ]),
-                const Text(
-                  'Audit tindakan terakhir (lokal, bukan audit antimanipulasi)',
-                  style: TextStyle(fontWeight: FontWeight.bold),
-                ),
-                for (final a in _rows('audit'))
-                  ListTile(
-                    dense: true,
-                    title: Text('${a['action']} • ${a['ref']}'),
-                    subtitle: Text('Akun #${a['actor']} • ${a['at']}'),
-                  ),
+                  for (final a in _rows('audit'))
+                    ListTile(
+                      dense: true,
+                      title: Text('${a['action']} • ${a['ref']}'),
+                      subtitle: Text('Akun #${a['actor']} • ${a['at']}'),
+                    ),
+                ],
               ],
             ],
-          ],
+          ),
         ),
       ),
     );
@@ -914,7 +1347,9 @@ class _PustakaFormState extends State<_PustakaForm> {
               )
                   : TextField(
                 controller: _controllers[e.key],
-                maxLength: e.key == 'paymentInfo'
+                maxLength: e.key == 'description'
+                    ? 3000
+                    : e.key == 'paymentInfo'
                     ? 1000
                     : e.key == 'reason' || e.key == 'note'
                     ? 500
@@ -922,13 +1357,15 @@ class _PustakaFormState extends State<_PustakaForm> {
                     ? 2000
                     : 200,
                 minLines:
-                e.key == 'paymentInfo' ||
+                e.key == 'description' ||
+                    e.key == 'paymentInfo' ||
                     e.key == 'reason' ||
                     e.key == 'note'
                     ? 3
                     : 1,
                 maxLines:
-                e.key == 'paymentInfo' ||
+                e.key == 'description' ||
+                    e.key == 'paymentInfo' ||
                     e.key == 'reason' ||
                     e.key == 'note'
                     ? 5

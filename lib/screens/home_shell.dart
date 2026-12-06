@@ -10,14 +10,26 @@ import 'home_screen.dart';
 import 'kurikulum_screen.dart';
 import 'repository_screen.dart';
 import 'pustaka_screen.dart';
+import 'server_learning_screen.dart';
+import 'server_library_screen.dart';
+import '../services/server_account_service.dart';
 
 /// Kerangka utama aplikasi dengan 6 menu bawah:
 /// Beranda, Kurikulum, Kompiler, Repositori, Pustaka, dan Info.
 class HomeShell extends StatefulWidget {
-  const HomeShell({super.key, required this.storage, this.api});
+  const HomeShell({
+    super.key,
+    required this.storage,
+    this.api,
+    this.serverUser,
+    this.serverApi,
+  });
 
   final StorageService storage;
   final CampusAuthApi? api;
+  // Non-null only for the server account route. Never injected into local auth.
+  final Map<String, dynamic>? serverUser;
+  final ServerAccountService? serverApi;
 
   @override
   State<HomeShell> createState() => _HomeShellState();
@@ -36,13 +48,33 @@ class _HomeShellState extends State<HomeShell> {
       KurikulumScreen(storage: widget.storage),
       CompilerScreen(storage: widget.storage),
       RepositoryScreen(storage: widget.storage),
-      PustakaScreen(api: widget.api),
+      if (widget.serverUser == null)
+        PustakaScreen(api: widget.api)
+      else if (widget.serverApi != null)
+        ServerLibraryScreen(api: widget.serverApi!)
+      else
+        const Center(
+          child: Text('Sesi server tidak tersedia. Silakan login ulang.'),
+        ),
       const AboutScreen(),
     ];
 
     return Scaffold(
       appBar: AppBar(
-        title: Row(
+        title: widget.serverUser != null
+            ? Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Text('SMART CAMPUS', style: TextStyle(fontSize: 14)),
+            Text(
+              '${widget.serverUser!['name']}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontSize: 12),
+            ),
+          ],
+        )
+            : Row(
           children: <Widget>[
             Container(
               width: 28,
@@ -83,6 +115,23 @@ class _HomeShellState extends State<HomeShell> {
           ],
         ),
         actions: <Widget>[
+          if (widget.serverApi != null)
+            IconButton(
+              tooltip: 'Materi & Tugas server',
+              icon: const Icon(Icons.assignment_outlined),
+              onPressed: () => Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => ServerLearningScreen(api: widget.serverApi!),
+                ),
+              ),
+            ),
+          if (widget.serverUser != null)
+            IconButton(
+              tooltip: 'Kembali ke profil akun server',
+              icon: const Icon(Icons.account_circle_outlined),
+              onPressed: () => Navigator.of(context).pop(),
+            ),
           IconButton(
             tooltip: 'Web Biro Akademik (halaman lengkap)',
             icon: const Icon(Icons.public),
@@ -98,7 +147,23 @@ class _HomeShellState extends State<HomeShell> {
           ),
         ],
       ),
-      body: IndexedStack(index: _tab, children: halaman),
+      body: Column(
+        children: [
+          if (widget.serverUser != null)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              color: const Color(0xffe8eef6),
+              child: const Text(
+                'Mode akun server • profil tersinkron. Progres belajar/fitur lokal di Beranda masih tersimpan pada perangkat, bukan per akun server.',
+                style: TextStyle(fontSize: 12, height: 1.4),
+              ),
+            ),
+          Expanded(
+            child: IndexedStack(index: _tab, children: halaman),
+          ),
+        ],
+      ),
       bottomNavigationBar: NavigationBarTheme(
         data: const NavigationBarThemeData(
           labelTextStyle: WidgetStatePropertyAll(

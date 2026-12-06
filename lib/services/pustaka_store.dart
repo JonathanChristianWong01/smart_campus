@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+
 import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+
 import 'campus_auth_api.dart';
 import 'pustaka_policy.dart';
 
@@ -177,6 +180,12 @@ class PustakaStore {
       throw Exception('Sesi berubah. Muat ulang layar.');
     }
     final p = await SharedPreferences.getInstance();
+    const backupKey = 'smart_campus_pustaka_backup_before_redesign_v1';
+    final original = p.getString(key);
+    if (original != null && p.getString(backupKey) == null) {
+      if (!await p.setString(backupKey, original))
+        throw Exception('Backup lokal gagal. Tidak ada perubahan.');
+    }
     if (!await p.setString(key, jsonEncode(d))) {
       throw Exception('Gagal menyimpan Pustaka. Periksa penyimpanan.');
     }
@@ -209,6 +218,10 @@ class PustakaStore {
       d,
       'loans',
     ).where((l) => ['borrowed', 'return_requested'].contains(l['status']))) {
+      if (loan['beforeNid'] is! int) {
+        loan['beforeNid'] = _nid(d);
+        changed = true;
+      }
       final due = DateTime.parse(loan['due'] as String);
       final today = DateTime(now().year, now().month, now().day);
       if (!today.isBefore(due.subtract(const Duration(days: 1)))) {
@@ -253,7 +266,24 @@ class PustakaStore {
     )
         .map(
           (i) => {
+        'isbn': '',
+        'category': 'Umum',
+        'publisher': '',
+        'shelf': '',
+        'description': '',
+        'cover': null,
         ...i,
+        'loanCount': _rows(d, 'loans')
+            .where(
+              (l) =>
+          l['item'] == i['id'] &&
+              [
+                'borrowed',
+                'return_requested',
+                'returned',
+              ].contains(l['status']),
+        )
+            .length,
         'available':
         (i['copies'] as int) -
             _rows(d, 'loans')
@@ -261,6 +291,8 @@ class PustakaStore {
                   (l) =>
               l['item'] == i['id'] &&
                   [
+                    'approved',
+                    'ready',
                     'borrowed',
                     'return_requested',
                   ].contains(l['status']),
@@ -344,7 +376,12 @@ class PustakaStore {
         .where(
           (l) =>
       l['item'] == id &&
-          ['borrowed', 'return_requested'].contains(l['status']),
+          [
+            'approved',
+            'ready',
+            'borrowed',
+            'return_requested',
+          ].contains(l['status']),
     )
         .length;
     if (approve && copies < active) {
@@ -371,7 +408,13 @@ class PustakaStore {
     if (_rows(d, 'loans').any(
           (l) =>
       l['item'] == id &&
-          ['requested', 'borrowed', 'return_requested'].contains(l['status']),
+          [
+            'requested',
+            'approved',
+            'ready',
+            'borrowed',
+            'return_requested',
+          ].contains(l['status']),
     )) {
       throw Exception(
         'Selesaikan pengajuan dan pengembalian sebelum mengarsipkan.',
@@ -389,7 +432,13 @@ class PustakaStore {
           (l) =>
       l['item'] == itemId &&
           l['borrower'] == a['id'] &&
-          ['requested', 'borrowed', 'return_requested'].contains(l['status']),
+          [
+            'requested',
+            'approved',
+            'ready',
+            'borrowed',
+            'return_requested',
+          ].contains(l['status']),
     )) {
       throw Exception(
         'Anda sudah memiliki pengajuan/pinjaman aktif untuk koleksi ini.',
@@ -399,7 +448,12 @@ class PustakaStore {
         .where(
           (l) =>
       l['item'] == itemId &&
-          ['borrowed', 'return_requested'].contains(l['status']),
+          [
+            'approved',
+            'ready',
+            'borrowed',
+            'return_requested',
+          ].contains(l['status']),
     )
         .length >=
         item['copies']) {
@@ -461,15 +515,22 @@ class PustakaStore {
         .where(
           (l) =>
       l['item'] == item['id'] &&
-          ['borrowed', 'return_requested'].contains(l['status']),
+          [
+            'approved',
+            'ready',
+            'borrowed',
+            'return_requested',
+          ].contains(l['status']),
     )
         .length;
     if (used >= item['copies']) {
       throw Exception('Unit habis; pengajuan lain telah disetujui.');
     }
-    loan['status'] = 'borrowed';
-    loan['due'] = pustakaDate(date);
-    loan['borrowedAt'] = now().toIso8601String();
+    loan['status'] = 'approved';
+    loan['loanDays'] = date.difference(today).inDays.clamp(1, 60);
+    loan['approvedAt'] = now().toIso8601String();
+    loan['pickupCode'] = _pickupCode(d);
+    loan['due'] = null;
     loan['fineEnabled'] = d['settings']['fineEnabled'];
     loan['rate'] = d['settings']['rate'];
     loan['dueNid'] = _nid(d);
@@ -478,7 +539,7 @@ class PustakaStore {
     _notice(
       d,
       loan['borrower'] as int,
-      '${loan['title']} disetujui. Jatuh tempo ${loan['due']}. Tarif terlambat ${pustakaRupiah(loan['fineEnabled'] == true ? loan['rate'] as int : 0)}/hari.',
+      '${loan['title']} disetujui. Tunggu siap diambil. Kode ${loan['pickupCode']}. Durasi ${loan['loanDays']} hari sejak diambil. Tarif terlambat ${pustakaRupiah(loan['fineEnabled'] == true ? loan['rate'] as int : 0)}/hari.',
       loan: id,
     );
   });
@@ -500,9 +561,10 @@ class PustakaStore {
   });
   Future<void> cancelLoan(String id) => _write((d, a) async {
     final loan = _find(d, 'loans', id);
-    if (loan['borrower'] != a['id'] || loan['status'] != 'requested') {
+    if (loan['borrower'] != a['id'] ||
+        !['requested', 'approved', 'ready'].contains(loan['status'])) {
       throw Exception(
-        'Hanya pemohon dapat membatalkan pengajuan yang belum diproses.',
+        'Hanya pemohon dapat membatalkan sebelum buku diserahkan.',
       );
     }
     loan['status'] = 'cancelled';
@@ -736,6 +798,286 @@ class PustakaStore {
       n['read'] = true;
     }
   });
+  String _pickupCode(Map d) {
+    final random = Random.secure();
+    for (var attempt = 0; attempt < 10; attempt++) {
+      final code = List.generate(
+        8,
+            (_) => 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'[random.nextInt(32)],
+      ).join();
+      if (!_rows(d, 'loans').any((l) => l['pickupCode'] == code)) return code;
+    }
+    throw Exception('Tidak dapat membuat kode unik. Coba lagi.');
+  }
+
+  Future<void> readyLoan(String id) => _write((d, a) async {
+    _requireAdmin(a);
+    final l = _find(d, 'loans', id);
+    if (l['status'] != 'approved')
+      throw Exception('Pinjaman harus disetujui dahulu.');
+    l['status'] = 'ready';
+    l['readyAt'] = now().toIso8601String();
+    _audit(d, a, 'Siap diambil', id);
+    _notice(
+      d,
+      l['borrower'] as int,
+      'Buku ${l['title']} siap diambil. Tunjukkan kode ${l['pickupCode']} kepada petugas.',
+      loan: id,
+    );
+  });
+  Future<void> collectLoan(String id, String code) => _write((d, a) async {
+    _requireAdmin(a);
+    final l = _find(d, 'loans', id);
+    if (l['status'] != 'ready' || l['pickupCode'] != code.trim().toUpperCase())
+      throw Exception('Kode/status pengambilan tidak sesuai.');
+    final p = await SharedPreferences.getInstance();
+    final raw = p.getString(CampusAuthApi.storageKey);
+    final users = raw == null
+        ? []
+        : ((jsonDecode(raw) as Map)['users'] as List);
+    if (!users.any(
+          (u) => u['id'] == l['borrower'] && u['active'] == 1 && u['approved'] == 1,
+    ))
+      throw Exception('Akun peminjam sudah tidak aktif.');
+    l['status'] = 'borrowed';
+    l['borrowedAt'] = now().toIso8601String();
+    final today = DateTime(now().year, now().month, now().day);
+    l['due'] = pustakaDate(
+      today.add(Duration(days: l['loanDays'] as int? ?? 7)),
+    );
+    l['beforeNid'] = _nid(d);
+    l['dueNid'] = _nid(d);
+    l['lateNid'] = _nid(d);
+    _audit(d, a, 'Serahkan buku dengan kode', id);
+    _notice(
+      d,
+      l['borrower'] as int,
+      'Buku ${l['title']} diserahkan. Batas pengembalian ${l['due']}.',
+      loan: id,
+    );
+  });
+  Future<void> releaseReservation(String id, String reason) =>
+      _write((d, a) async {
+        _requireAdmin(a);
+        final l = _find(d, 'loans', id);
+        if (!['approved', 'ready'].contains(l['status']))
+          throw Exception('Hanya reservasi sebelum pengambilan dapat dilepas.');
+        l['status'] = 'cancelled';
+        l['reason'] = _text(reason, 500, required: true);
+        _audit(d, a, 'Lepas reservasi', id);
+        _notice(
+          d,
+          l['borrower'] as int,
+          'Reservasi ${l['title']} dibatalkan petugas. ${l['reason']}',
+          loan: id,
+        );
+      });
+  Future<void> requestExtension(String id) => _write((d, a) async {
+    final l = _find(d, 'loans', id);
+    if (l['borrower'] != a['id'] || l['status'] != 'borrowed')
+      throw Exception('Hanya peminjam buku aktif dapat meminta perpanjangan.');
+    if (pustakaLateDays(l['due'] as String, now()) > 0)
+      throw Exception('Buku sudah terlambat. Hubungi petugas.');
+    if (l['extensionStatus'] == 'pending')
+      throw Exception('Perpanjangan masih menunggu.');
+    if ((l['extensionCount'] as int? ?? 0) >= 2)
+      throw Exception('Maksimal dua perpanjangan per pinjaman.');
+    l['extensionStatus'] = 'pending';
+    l['extensionRequestedAt'] = now().toIso8601String();
+    _audit(d, a, 'Ajukan perpanjangan', id);
+    await _notifyAdmins(
+      d,
+      'Perpanjangan ${l['title']} oleh ${l['borrowerName']}.',
+      loan: id,
+    );
+    _notice(
+      d,
+      l['borrower'] as int,
+      'Permintaan perpanjangan ${l['title']} dikirim.',
+      loan: id,
+    );
+  });
+  Future<void> reviewExtension(
+      String id,
+      bool approve, {
+        DateTime? due,
+        String reason = '',
+      }) => _write((d, a) async {
+    _requireAdmin(a);
+    final l = _find(d, 'loans', id);
+    if (l['status'] != 'borrowed' || l['extensionStatus'] != 'pending')
+      throw Exception('Permintaan perpanjangan tidak aktif.');
+    final previous = l['due'];
+    if (approve) {
+      if (pustakaLateDays(l['due'] as String, now()) > 0)
+        throw Exception(
+          'Buku sudah terlambat; jangan menghapus denda dengan perpanjangan.',
+        );
+      if (_rows(d, 'loans').any(
+            (q) =>
+        q['item'] == l['item'] &&
+            q['borrower'] != l['borrower'] &&
+            q['status'] == 'requested',
+      ))
+        throw Exception('Ada peminjam lain menunggu buku ini.');
+      if ((l['extensionCount'] as int? ?? 0) >= 2)
+        throw Exception('Batas perpanjangan tercapai.');
+      final old = DateTime.parse(l['due'] as String);
+      final next = due == null ? old : DateTime(due.year, due.month, due.day);
+      if (!next.isAfter(old) || next.isAfter(old.add(const Duration(days: 30))))
+        throw Exception('Perpanjangan 1–30 hari sesudah tenggat lama.');
+      l['due'] = pustakaDate(next);
+      l['extensionCount'] = (l['extensionCount'] as int? ?? 0) + 1;
+      l['beforeNid'] = _nid(d);
+      l['dueNid'] = _nid(d);
+      l['lateNid'] = _nid(d);
+      // Previous reminder IDs are no longer emitted; native sync replaces plans.
+      for (final n in _rows(d, 'notices')) {
+        if (n['unique'] == '${id}_due' || n['unique'] == '${id}_late') {
+          n['unique'] = '${n['unique']}_extension_${l['extensionCount']}';
+          n['osAt'] = 0;
+        }
+      }
+    }
+    l['extensionStatus'] = approve ? 'approved' : 'rejected';
+    l['extensionReason'] = _text(reason, 500, required: !approve);
+    final history = List<dynamic>.from(l['extensions'] as List? ?? []);
+    history.add({
+      'oldDue': previous,
+      'newDue': l['due'],
+      'approved': approve,
+      'reason': l['extensionReason'],
+      'at': now().toIso8601String(),
+      'by': a['id'],
+    });
+    l['extensions'] = history;
+    _audit(d, a, 'Putuskan perpanjangan', id);
+    _notice(
+      d,
+      l['borrower'] as int,
+      'Perpanjangan ${l['title']} ${approve ? 'disetujui' : 'ditolak'}. Batas ${l['due']}. ${l['extensionReason']}',
+      loan: id,
+    );
+  });
+  Future<void> saveBook({
+    String? id,
+    required Map<String, String> input,
+    required int copies,
+  }) => _write((d, a) async {
+    _requireAdmin(a);
+    final title = _text(input['title'] ?? '', 200, required: true);
+    if (copies < 0 || copies > 999) throw Exception('Stok harus 0–999.');
+    final year = input['year'] ?? '';
+    if (year.isNotEmpty &&
+        (int.tryParse(year) == null ||
+            int.parse(year) < 1500 ||
+            int.parse(year) > now().year + 1))
+      throw Exception('Tahun terbit tidak valid.');
+    final isbn = (input['isbn'] ?? '')
+        .replaceAll(RegExp(r'[-\s]'), '')
+        .toUpperCase();
+    if (isbn.isNotEmpty && !RegExp(r'^(\d{13}|\d{9}[\dX])$').hasMatch(isbn))
+      throw Exception('ISBN harus 10 atau 13 karakter.');
+    if (isbn.isNotEmpty &&
+        _rows(d, 'items').any(
+              (b) =>
+          b['id'] != id &&
+              '${b['isbn'] ?? ''}'
+                  .replaceAll(RegExp(r'[-\s]'), '')
+                  .toUpperCase() ==
+                  isbn &&
+              b['status'] != 'archived',
+        ))
+      throw Exception('ISBN sudah tercatat. Edit stok koleksi tersebut.');
+    final held = _rows(d, 'loans')
+        .where(
+          (l) =>
+      l['item'] == id &&
+          [
+            'approved',
+            'ready',
+            'borrowed',
+            'return_requested',
+          ].contains(l['status']),
+    )
+        .length;
+    if (copies < held)
+      throw Exception(
+        'Stok tidak boleh di bawah buku yang direservasi/dipinjam.',
+      );
+    final Map<String, dynamic> row = id == null
+        ? {
+      'id': _id(d, 'b'),
+      'type': 'Buku',
+      'source': 'Mandiri',
+      'url': '',
+      'owner': a['id'],
+      'ownerName': a['username'],
+      'created': now().toIso8601String(),
+      'reason': '',
+    }
+        : _find(d, 'items', id);
+    row.addAll({
+      'title': title,
+      'author': _text(input['author'] ?? '', 200),
+      'year': year,
+      'isbn': isbn,
+      'category': _text(input['category'] ?? 'Umum', 80, required: true),
+      'publisher': _text(input['publisher'] ?? '', 160),
+      'shelf': _text(input['shelf'] ?? '', 80),
+      'description': _text(input['description'] ?? '', 3000),
+      'copies': copies,
+      'status': 'approved',
+      'updated': now().toIso8601String(),
+    });
+    if (id == null) _rows(d, 'items').add(row);
+    _audit(
+      d,
+      a,
+      id == null ? 'Tambah buku katalog' : 'Edit buku katalog',
+      row['id'] as String,
+    );
+  });
+  Future<void> setCover(String id, String sourcePath) async {
+    String? copied;
+    try {
+      await _write((d, a) async {
+        _requireAdmin(a);
+        final row = _find(d, 'items', id);
+        final f = File(sourcePath);
+        final size = await f.length();
+        if (size < 8 || size > 20 * 1024 * 1024)
+          throw Exception('Sampul JPG/PNG maksimal20MB.');
+        final h = await f.open();
+        late List<int> bytes;
+        try {
+          bytes = await h.read(8);
+        } finally {
+          await h.close();
+        }
+        final jpg = bytes[0] == 255 && bytes[1] == 216 && bytes[2] == 255;
+        final png =
+            bytes.length >= 8 &&
+                bytes.take(8).join(',') == '137,80,78,71,13,10,26,10';
+        if (!jpg && !png) throw Exception('Isi sampul bukan JPG/PNG.');
+        final root =
+        await (documentsDirectory?.call() ??
+            getApplicationDocumentsDirectory());
+        final dir = Directory('${root.path}/pustaka_covers');
+        await dir.create(recursive: true);
+        copied =
+        '${dir.path}/${id}_${now().microsecondsSinceEpoch}.${jpg ? 'jpg' : 'png'}';
+        await f.copy(copied!);
+        row['cover'] = copied;
+        _audit(d, a, 'Ubah sampul', id);
+      });
+    } catch (_) {
+      if (copied != null && await File(copied!).exists())
+        await File(copied!).delete();
+      rethrow;
+    }
+  }
+
   Future<List<Map<String, int>>> reminders() => _serial(() async {
     await _actor();
     final d = await _read();
@@ -748,6 +1090,8 @@ class PustakaStore {
       final due = DateTime.parse(l['due'] as String);
       final dueTime = DateTime(due.year, due.month, due.day, 9);
       for (final pair in [
+        if (l['beforeNid'] is int)
+          [l['beforeNid'], dueTime.subtract(const Duration(days: 1))],
         [l['dueNid'], dueTime],
         [l['lateNid'], dueTime.add(const Duration(days: 1))],
       ]) {
