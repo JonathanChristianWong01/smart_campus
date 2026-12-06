@@ -1,0 +1,5 @@
+No syntax errors detected in PERBAIKAN_UI_ADMIN_SERVER/backend/config/campus_setup.php
+No syntax errors detected in PERBAIKAN_UI_ADMIN_SERVER/backend/tests/Feature/CampusSetupTest.php
+No syntax errors detected in PERBAIKAN_UI_ADMIN_SERVER/backend/routes/campus_setup.php
+No syntax errors detected in PERBAIKAN_UI_ADMIN_SERVER/backend/routes/api.php
+No syntax errors detected in PERBAIKAN_UI_ADMIN_SERVER/backend/app/Http/Controllers/CampusSetupController.php

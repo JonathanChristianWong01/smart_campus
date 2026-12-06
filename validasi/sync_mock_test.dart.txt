@@ -1,0 +1,30 @@
+import 'dart:io';
+import 'dart:convert';
+import '../lib/server_account_service.dart';
+Future<void> main()async {
+ var requests=0;var fail=false;var id=1;Map<String,dynamic> profile={};
+ final server=await HttpServer.bind(InternetAddress.loopbackIPv4,18765);
+ server.listen((r)async{
+  requests++;
+  r.response.headers.contentType=ContentType.json;
+  if(fail){r.response.statusCode=503;r.response.write('{}');await r.response.close();return;}
+  final body=await utf8.decoder.bind(r).join();
+  final data=body.isEmpty?{}:jsonDecode(body) as Map;
+  final u={'id':id,'name':profile['name']??'Server Name','role':'Mahasiswa','profile':profile};
+  if(r.uri.path.endsWith('/login')){r.response.write(jsonEncode({'token':'test-token','user':u}));}
+  else if(r.uri.path.endsWith('/profile')){profile=Map<String,dynamic>.from(data['profile'] as Map);profile['name']=data['name'];r.response.write(jsonEncode({'user':{...u,'name':data['name'],'profile':profile}}));}
+  else {r.response.write(jsonEncode({'user':u}));}
+  await r.response.close();
+ });
+ void check(bool ok,String s){if(!ok)throw StateError(s);stdout.writeln('PASS $s');}
+ try {
+  var s=ServerAccountService();await s.login('one','test');check(!s.pending,'online login loads account');
+  await s.saveLocal({'name':'Draft','nim':'123','skills':'Dart','bio':'Example'});check(s.pending,'local draft pending');
+  fail=true;try{await s.sync();}catch(_){}check(s.pending,'failure retains pending draft');
+  fail=false;await s.sync();check(!s.pending && profile['name']=='Draft','success acknowledges server and clears queue');
+  await s.saveLocal({'name':'Unsent','nim':'123'});await s.logout();
+  s=ServerAccountService();await s.login('one','test');check(s.pending && s.draft['name']=='Unsent','relogin restores account scoped draft');
+  await s.logout();id=2;s=ServerAccountService();await s.login('two','test');check(!s.pending && s.draft['name']!='Unsent','different account cannot inherit draft');
+  check(requests>0,'real HTTP mock exercised');
+ }finally{await server.close(force:true);}
+}

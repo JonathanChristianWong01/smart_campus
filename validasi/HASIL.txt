@@ -1,0 +1,9 @@
+Analyzing lib, bin...
+No issues found!
+PASS online login loads account
+PASS local draft pending
+PASS failure retains pending draft
+PASS success acknowledges server and clears queue
+PASS relogin restores account scoped draft
+PASS different account cannot inherit draft
+PASS real HTTP mock exercised

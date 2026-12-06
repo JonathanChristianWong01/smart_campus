@@ -1,0 +1,7 @@
+class SharedPreferences {
+ static final _instance=SharedPreferences();
+ final _values=<String,String>{};
+ static Future<SharedPreferences> getInstance() async=>_instance;
+ String? getString(String key)=>_values[key];
+ Future<bool> setString(String key,String value)async{_values[key]=value;return true;}
+}

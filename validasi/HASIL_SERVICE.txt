@@ -1,0 +1,10 @@
+Analyzing lib, bin...
+No issues found!
+PASS Login accepts empty Laravel profile array
+PASS Authenticated multipart file upload
+PASS Download contents and checksum verified
+PASS Wrong checksum rejected
+PASS Oversize metadata rejected before download
+PASS Unsupported extension rejected
+PASS Different account has different draft namespace
+TOTAL 7 checks passed. Mock HTTP + in-memory preferences/path provider stub only.

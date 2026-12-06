@@ -1,0 +1,35 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:crypto/crypto.dart';
+import '../lib/server_account_service.dart';
+Future<void> main()async{
+ final server=await HttpServer.bind(InternetAddress.loopbackIPv4,18766);
+ var uploaded=false;var downloads=0;var id=1;
+ final bytes=utf8.encode('Verified study notes');
+ server.listen((r)async{
+  if(r.uri.path.endsWith('/login')){
+   await r.drain<void>();r.response.headers.contentType=ContentType.json;
+   r.response.write(jsonEncode({'token':'private-test-token','user':{'id':id,'name':'Test','role':'Mahasiswa','profile':[]}}));
+  }else if(r.uri.path.endsWith('/files')&&r.method=='POST'){
+   if(r.headers.value('authorization')!='Bearer private-test-token'){r.response.statusCode=401;}else{
+    final b=await utf8.decoder.bind(r).join();uploaded=b.contains('multipart')||b.contains('name="file"');r.response.statusCode=201;r.response.write('{"data":{"id":1}}');}
+  }else if(r.uri.path.contains('/files/')){downloads++;r.response.add(bytes);}
+  else{await r.drain<void>();r.response.write('{}');}
+  await r.response.close();
+ });
+ var count=0;
+ void check(bool ok,String m){if(!ok)throw StateError(m);count++;stdout.writeln('PASS $m');}
+ final tmp=await Directory.systemTemp.createTemp('campus_upload_');
+ try{
+  final api=ServerAccountService();await api.login('test','not-logged');check(api.user?['id']==1,'Login accepts empty Laravel profile array');
+  final scope=api.learningScope;
+  final f=File('${tmp.path}/notes.txt');await f.writeAsBytes(bytes);await api.uploadLearning(1,f,submissionId:2);check(uploaded,'Authenticated multipart file upload');
+  final meta={'id':1,'size':bytes.length,'sha256':sha256.convert(bytes).toString(),'original_name':'notes.txt'};
+  final downloaded=await api.downloadLearning(meta);check(await downloaded.readAsString()=='Verified study notes','Download contents and checksum verified');
+  var rejected=false;try{await api.downloadLearning({...meta,'sha256':'0'*64});}catch(_){rejected=true;}check(rejected,'Wrong checksum rejected');
+  final before=downloads;rejected=false;try{await api.downloadLearning({...meta,'size':20*1024*1024+1});}catch(_){rejected=true;}check(rejected&&downloads==before,'Oversize metadata rejected before download');
+  final bad=File('${tmp.path}/script.php');await bad.writeAsString('<?php');rejected=false;try{await api.uploadLearning(1,bad);}catch(_){rejected=true;}check(rejected,'Unsupported extension rejected');
+  await api.logout();id=2;await api.login('test2','not-logged');check(api.learningScope!=scope,'Different account has different draft namespace');
+  stdout.writeln('TOTAL $count checks passed. Mock HTTP + in-memory preferences/path provider stub only.');
+ }finally{await server.close(force:true);await tmp.delete(recursive:true);}
+}
