@@ -1,0 +1,31 @@
+Analyzing lib, bin...
+No issues found!
+PASS Accept private 10.1.2.3
+PASS Accept private 172.16.1.2
+PASS Accept private 172.31.255.254
+PASS Accept private 192.168.1.5
+PASS Reject 8.8.8.8
+PASS Reject 127.0.0.1
+PASS Reject localhost
+PASS Reject 0.0.0.0
+PASS Reject 169.254.1.2
+PASS Reject 172.32.0.1
+PASS Reject 172.15.0.1
+PASS Reject 192.168.1.5.evil.test
+PASS Reject 192.168.001.5
+PASS Reject URL /api/v1/
+PASS Reject URL /api/v1?x=1
+PASS Reject URL /api/v1#x
+PASS Reject URL /other
+PASS Reject userinfo
+PASS Test then persist selected server
+PASS Address restored by new service
+PASS Wrong health service rejected
+PASS Failed test preserves current address
+PASS Redirect rejected
+PASS Redirect not followed
+PASS Authenticated server change blocked
+PASS Health probes never contain authorization
+PASS Logout then select clears transient session only
+PASS Only selected address persisted
+TOTAL 28 checks passed. Actual HTTP via loopback test proxy for LAN addresses; preferences/path stubs, no Android.

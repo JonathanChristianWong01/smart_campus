@@ -1,0 +1,104 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mulia_smart_campus/theme/app_theme.dart';
+import 'package:mulia_smart_campus/widgets/unisync_ui.dart';
+import 'package:mulia_smart_campus/screens/login_gate.dart';
+import 'package:mulia_smart_campus/screens/home_shell.dart';
+import 'package:mulia_smart_campus/screens/compiler_screen.dart';
+import 'package:mulia_smart_campus/screens/profile_academic_screen.dart';
+import 'package:mulia_smart_campus/services/campus_auth_api.dart';
+import 'package:mulia_smart_campus/services/local_academic_store.dart';
+import 'package:mulia_smart_campus/services/server_account_service.dart';
+import 'package:mulia_smart_campus/services/storage_service.dart';
+
+class SnapshotStore extends LocalAcademicStore {
+  SnapshotStore(super.api);
+  @override
+  Future<Map<String,dynamic>> view() async => {
+    'actor':{'id':1,'username':'uji','role':'Mahasiswa'},
+    'profiles':{'1':{'name':'Mahasiswa Uji','semester':5}},
+    'users':[],'classes':[],'rosters':{},'attendanceRosters':{},'krs':[],
+    'pa':{},'guidance':[],'attendance':[],'grades':[],
+  };
+}
+class FakeServer extends ServerAccountService {
+  FakeServer() { user={'id':1,'name':'Pengguna Uji','username':'uji','role':'Mahasiswa'}; draft={'name':'Pengguna Uji'}; }
+  @override
+  Future<void> logout() async { user=null; draft={}; pending=false; }
+  @override
+  Future<dynamic> call(String method, String path, [Map<String,dynamic>? body]) async {
+    if (path.contains('/settings')) return {'data':<String,dynamic>{}};
+    return {'data':[],'last_page':1};
+  }
+}
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  setUp(() => SharedPreferences.setMockInitialValues({}));
+  test('palette matches reference', () {
+    expect(AppColors.navy900, const Color(0xFF0D1D37));
+    expect(AppColors.gold, const Color(0xFFFFCD38));
+    expect(AppColors.bg, const Color(0xFFF4F5FA));
+  });
+  for(final width in [320.0,390.0,720.0]) {
+    testWidgets('five tabs fit width $width', (t) async {
+      await t.binding.setSurfaceSize(Size(width,844)); addTearDown(() => t.binding.setSurfaceSize(null));
+      int selected=0;
+      await t.pumpWidget(MaterialApp(theme:AppTheme.build(), home: Scaffold(
+        bottomNavigationBar: UniNav(index:0,onChanged:(v)=>selected=v))));
+      for(final label in UniNav.labels) { expect(find.text(label), findsOneWidget); }
+      await t.tap(find.text('Profil')); expect(selected,4);
+      expect(t.takeException(),isNull);
+    });
+    testWidgets('login and registration fit width $width', (t) async {
+      await t.binding.setSurfaceSize(Size(width,844)); addTearDown(() => t.binding.setSurfaceSize(null));
+      final storage=await StorageService.buka();
+      await t.pumpWidget(MaterialApp(theme:AppTheme.build(),home: LoginGate(storage:storage)));
+      await t.pumpAndSettle();
+      expect(find.text('UniSync'),findsOneWidget);
+      expect(find.text('Pengaturan server'),findsOneWidget);
+      await t.ensureVisible(find.text('Daftar akun baru')); await t.tap(find.text('Daftar akun baru')); await t.pumpAndSettle();
+      expect(find.text('Daftar akun'),findsOneWidget);
+      expect(find.text('Mahasiswa'),findsOneWidget); expect(find.text('Dosen'),findsOneWidget);
+      await t.tap(find.text('Dosen')); await t.pump();
+      expect(t.takeException(),isNull);
+    });
+    testWidgets('academic summary fits width $width', (t) async {
+      await t.binding.setSurfaceSize(Size(width,844)); addTearDown(() => t.binding.setSurfaceSize(null));
+      final api=CampusAuthApi();
+      await t.pumpWidget(MaterialApp(theme:AppTheme.build(),home: ProfileAcademicScreen(api:api,store:SnapshotStore(api),embedded:true)));
+      await t.pumpAndSettle();
+      expect(find.text('Akademik'),findsOneWidget); expect(find.text('SKS disetujui'),findsOneWidget);
+      expect(find.text('Kehadiran'),findsOneWidget); expect(t.takeException(),isNull);
+    });
+  }
+  testWidgets('compiler editor survives tab changes', (t) async {
+    await t.binding.setSurfaceSize(const Size(390,844)); addTearDown(() => t.binding.setSurfaceSize(null));
+    final storage=await StorageService.buka();final api=FakeServer();
+    await t.pumpWidget(MaterialApp(theme:AppTheme.build(),home: HomeShell(storage:storage,serverApi:api,serverUser:api.user)));
+    await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('unisync-tab-2'))); await t.pumpAndSettle();
+    await t.scrollUntilVisible(find.byType(TextField), 250, scrollable: find.descendant(of: find.byType(CompilerScreen), matching: find.byType(Scrollable)).first);
+    final fields=find.byType(TextField); expect(fields,findsWidgets);
+    final editors=t.widgetList<TextField>(fields).where((w)=>w.controller!=null && w.controller!.text.contains('INPUT')).toList();
+    final editor=editors.isNotEmpty ? editors.first : t.widgetList<TextField>(fields).first;
+    editor.controller!.text='print("draft uji")';
+    await t.tap(find.byKey(const ValueKey('unisync-tab-4'))); await t.pumpAndSettle();
+    expect(find.text('Sinkronisasi'),findsOneWidget);
+    await t.tap(find.byKey(const ValueKey('unisync-tab-2'))); await t.pumpAndSettle();
+    expect(editor.controller!.text,'print("draft uji")'); expect(t.takeException(),isNull);
+  });
+  testWidgets('logout from profile returns to parent route', (t) async {
+    final storage=await StorageService.buka();final api=FakeServer();
+    await t.pumpWidget(MaterialApp(theme:AppTheme.build(),home: Builder(builder:(ctx)=>Scaffold(
+      body: TextButton(child:const Text('Open shell'),onPressed:()=>Navigator.push<void>(ctx,
+        MaterialPageRoute(builder:(_)=>HomeShell(storage:storage,serverApi:api,serverUser:api.user))))))));
+    await t.tap(find.text('Open shell'));await t.pumpAndSettle();
+    await t.tap(find.byKey(const ValueKey('unisync-tab-4')));await t.pumpAndSettle();
+    await t.ensureVisible(find.text('Keluar'));await t.pumpAndSettle();await t.tap(find.text('Keluar'));await t.pump(const Duration(milliseconds:400));
+    await t.tap(find.widgetWithText(FilledButton,'Keluar'));await t.pumpAndSettle();
+    expect(api.user,isNull);expect(find.text('Open shell'),findsOneWidget);
+    expect(t.takeException(),isNull);
+  });
+
+}

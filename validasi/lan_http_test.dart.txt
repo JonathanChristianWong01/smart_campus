@@ -1,0 +1,30 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:shared_preferences/shared_preferences.dart';
+import '../lib/server_account_service.dart';
+Future<void> main()async{
+ var checks=0;
+ void check(bool v,String name){if(!v)throw StateError(name);checks++;stdout.writeln('PASS $name');}
+ Future<void> denied(Future<dynamic> Function() f,String name)async{var no=false;try{await f();}catch(_){no=true;}check(no,name);}
+ for(final ip in ['10.1.2.3','172.16.1.2','172.31.255.254','192.168.1.5']){check(ServerAccountService.normalizeLanAddress('http://$ip:8000/api/v1').contains(ip),'Accept private $ip');}
+ for(final host in ['8.8.8.8','127.0.0.1','localhost','0.0.0.0','169.254.1.2','172.32.0.1','172.15.0.1','192.168.1.5.evil.test','192.168.001.5']){await denied(()async=>ServerAccountService.normalizeLanAddress('http://$host:8000/api/v1'),'Reject $host');}
+ for(final suffix in ['/api/v1/','/api/v1?x=1','/api/v1#x','/other']){await denied(()async=>ServerAccountService.normalizeLanAddress('http://192.168.1.5:8000$suffix'),'Reject URL $suffix');}
+ await denied(()async=>ServerAccountService.normalizeLanAddress('http://user:pass@192.168.1.5:8000/api/v1'),'Reject userinfo');
+ final server=await HttpServer.bind(InternetAddress.loopbackIPv4,0);HttpOverrides.global=TestProxy(server.port);final base='http://192.168.1.5:8000/api/v1';var mode='ok';var leaked=false;var calls=0;
+ server.listen((r)async{calls++;r.response.headers.contentType=ContentType.json;
+ if(r.uri.path.endsWith('/health')){leaked=leaked||r.headers.value('authorization')!=null;if(mode=='redirect'){r.response.statusCode=302;r.response.headers.set('location','$base/login');}else if(mode=='bad'){r.response.write('{"status":"ok","service":"Other"}');}else{r.response.write('{"status":"ok","service":"Smart Campus API"}');}}
+ else if(r.uri.path.endsWith('/login')){await r.drain<void>();r.response.write(jsonEncode({'token':'dummy-test-token','user':{'id':1,'role':'admin','profile':[]}}));}
+ else{await r.drain<void>();r.response.write('{}');}await r.response.close();});
+ try{
+ final api=ServerAccountService();await api.initialize();await api.selectLanServer(base);check(api.base==base,'Test then persist selected server');
+ final other=ServerAccountService();await other.initialize();check(other.base==base,'Address restored by new service');
+ mode='bad';await denied(()=>api.selectLanServer(base),'Wrong health service rejected');check(api.base==base,'Failed test preserves current address');
+ mode='redirect';final before=calls;await denied(()=>ServerAccountService.testLanServer(base),'Redirect rejected');check(calls==before+1,'Redirect not followed');
+ mode='ok';await api.login('dummy','dummy');await denied(()=>api.selectLanServer(base),'Authenticated server change blocked');
+ check(!leaked,'Health probes never contain authorization');await api.logout();await api.selectLanServer(base);check(api.user==null&&!api.pending&&api.draft.isEmpty,'Logout then select clears transient session only');
+ final prefs=await SharedPreferences.getInstance();check(prefs.getString(ServerAccountService.serverPreferenceKey)==base,'Only selected address persisted');
+ stdout.writeln('TOTAL $checks checks passed. Actual HTTP via loopback test proxy for LAN addresses; preferences/path stubs, no Android.');
+ }finally{await server.close(force:true);}
+}
+
+class TestProxy extends HttpOverrides { TestProxy(this.port);final int port; @override HttpClient createHttpClient(SecurityContext? context)=>super.createHttpClient(context)..findProxy=((uri)=>'PROXY 127.0.0.1:$port'); }

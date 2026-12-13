@@ -1,0 +1,61 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:mulia_smart_campus/screens/repository_screen.dart';
+import 'package:mulia_smart_campus/screens/pustaka_screen.dart';
+import 'package:mulia_smart_campus/services/storage_service.dart';
+import 'package:mulia_smart_campus/services/github_search_service.dart';
+import 'package:mulia_smart_campus/services/pustaka_store.dart';
+import 'package:mulia_smart_campus/services/campus_auth_api.dart';
+import 'package:mulia_smart_campus/theme/app_theme.dart';
+class FakeStore extends PustakaStore {
+ FakeStore():super(CampusAuthApi());
+ @override Future<Map<String,dynamic>> view()async=>{
+  'actor':{'id':1,'username':'uji','role':'admin'},'settings':{'days':7,'rate':1000,'fineEnabled':true},
+  'items':[],'loans':[],'payments':[],'notices':[],'audit':[],
+ };
+ @override Future<List<Map<String,int>>> reminders()async=>[];
+}
+class FakeGithub extends GithubSearchService {
+ int calls=0;
+ @override Future<GithubAccount> account(String username)async {
+  calls++;return const GithubAccount(login:'uji',name:'Akun Uji',bio:'',publicRepos:0,type:'User');
+ }
+ @override Future<GithubRepositoryPage> repositories(String username,{String keyword='',int page=1})async=>const GithubRepositoryPage([],false);
+}
+void main(){
+ TestWidgetsFlutterBinding.ensureInitialized();
+ setUp(()=>SharedPreferences.setMockInitialValues({}));
+ for(final width in [320.0,390.0,720.0]){
+  testWidgets('repository responsive $width',(t)async{
+   await t.binding.setSurfaceSize(Size(width,844));addTearDown(()=>t.binding.setSurfaceSize(null));
+   final storage=await StorageService.buka();
+   await t.pumpWidget(MaterialApp(theme:AppTheme.build(),home:Scaffold(body:RepaintBoundary(key:const ValueKey('capture'),child:RepositoryScreen(storage:storage)))));
+   await t.pumpAndSettle();expect(find.text('Repositori GitHub'),findsOneWidget);expect(find.text('Cari di GitHub'),findsOneWidget);
+   expect(t.takeException(),isNull);
+  });
+  testWidgets('local library responsive $width',(t)async{
+   await t.binding.setSurfaceSize(Size(width,844));addTearDown(()=>t.binding.setSurfaceSize(null));
+   await t.pumpWidget(MaterialApp(theme:AppTheme.build(),home:RepaintBoundary(key:const ValueKey('capture'),child:PustakaScreen(store:FakeStore()))));
+   await t.pumpAndSettle();expect(find.text('Pustaka'),findsOneWidget);expect(find.text('Katalog masih kosong'),findsOneWidget);
+   expect(t.takeException(),isNull);
+   await t.pumpWidget(const SizedBox());
+  });
+ }
+ testWidgets('search keeps validation and same service',(t)async{
+  final storage=await StorageService.buka();final service=FakeGithub();
+  await t.pumpWidget(MaterialApp(theme:AppTheme.build(),home:Scaffold(body:RepositoryScreen(storage:storage,service:service))));
+  await t.pumpAndSettle();
+  await t.tap(find.byKey(const ValueKey('github-search')));await t.pumpAndSettle();expect(service.calls,0);
+  await t.enterText(find.byKey(const ValueKey('github-username')),'uji');
+  await t.tap(find.byKey(const ValueKey('github-search')));await t.pumpAndSettle();expect(service.calls,1);
+  expect(find.text('Akun ditemukan'),findsOneWidget);expect(t.takeException(),isNull);
+ });
+ testWidgets('local data explanation remains available',(t)async{
+  await t.pumpWidget(MaterialApp(theme:AppTheme.build(),home:PustakaScreen(store:FakeStore())));
+  await t.pumpAndSettle();await t.tap(find.text('Info'));await t.pumpAndSettle();
+  expect(find.text('Penyimpanan pustaka'),findsOneWidget);
+  await t.tap(find.text('Tutup'));await t.pumpAndSettle();expect(t.takeException(),isNull);
+  await t.pumpWidget(const SizedBox());
+ });
+}

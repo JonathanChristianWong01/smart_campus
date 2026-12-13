@@ -1,0 +1,10 @@
+00:00 +0: loading /home/user/.cache/section_validate/test/section_ui_test.dart
+00:00 +0: repository responsive 320.0
+00:00 +1: local library responsive 320.0
+00:01 +2: repository responsive 390.0
+00:01 +3: local library responsive 390.0
+00:01 +4: repository responsive 720.0
+00:01 +5: local library responsive 720.0
+00:01 +6: search keeps validation and same service
+00:01 +7: local data explanation remains available
+00:02 +8: All tests passed!
