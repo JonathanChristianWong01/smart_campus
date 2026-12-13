@@ -60,7 +60,11 @@ class _HomeShellState extends State<HomeShell> {
     ];
 
     return Scaffold(
-      appBar: AppBar(
+      // Akun lokal sudah memiliki AppBar pada LegacyLocalLoginGate.
+      // Pertahankan satu header akun; mode server tetap memakai header sendiri.
+      appBar: widget.api != null && widget.serverUser == null
+          ? null
+          : AppBar(
         title: widget.serverUser != null
             ? Column(
           crossAxisAlignment: CrossAxisAlignment.start,

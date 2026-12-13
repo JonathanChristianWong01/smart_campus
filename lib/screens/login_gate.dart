@@ -5,6 +5,7 @@ import '../services/campus_auth_api.dart';
 import '../services/server_account_service.dart';
 import 'legacy_local_login_gate.dart';
 import 'home_shell.dart';
+import 'server_lan_settings_screen.dart';
 
 String _error(Object e) => e.toString().replaceFirst('Exception: ', '');
 
@@ -32,7 +33,36 @@ class _LoginGateState extends State<LoginGate> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    refreshSetup();
+    startServerSettings();
+  }
+
+  Future<void> startServerSettings() async {
+    try {
+      await service.initialize();
+      await refreshSetup();
+    } catch (e) {
+      if (mounted) setState(() => message = _error(e));
+    }
+  }
+
+  Future<void> configureServer() async {
+    if (busy || checkingSetup) return;
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => ServerLanSettingsScreen(service: service),
+      ),
+    );
+    if (!mounted) return;
+    if (changed == true) {
+      password.clear();
+      needsAdmin = null;
+      setState(
+            () => message = 'Alamat server tersimpan. Login dengan akun pada server yang dipilih. Data lokal lama tetap terpisah.',
+      );
+      await refreshSetup();
+    } else {
+      setState(() {});
+    }
   }
 
   Future<void> refreshSetup() async {
@@ -306,20 +336,15 @@ class _LoginGateState extends State<LoginGate> with WidgetsBindingObserver {
                       tilePadding: EdgeInsets.zero,
                       title: const Text('Info koneksi & penyimpanan'),
                       children: [
-                        const Text(
-                          'Akun berada di server. Salinan profil dapat disimpan lokal dan disinkronkan. KRS, Presensi, Nilai, foto, serta materi belum disinkronkan oleh patch ini.',
+                        SelectableText(
+                          'API aktif: ${service.base.isEmpty ? 'Belum diatur' : service.base}',
                         ),
-                        const SizedBox(height: 12),
-                        const Text(
-                          'Data lokal lama tetap terpisah, tidak otomatis diunggah. Instal ulang tidak menghapus akun server, tetapi draf yang belum dikirim dan data lokal dapat hilang.',
-                        ),
-                        const SizedBox(height: 12),
-                        Text(
-                          needsAdmin == null
-                              ? 'Status penyiapan belum dapat diperiksa. Pastikan backend terbaru aktif.'
-                              : needsAdmin!
-                              ? 'Server belum memiliki Admin.'
-                              : 'Admin server sudah tersedia. Gunakan akun yang sudah dibuat.',
+                        FilledButton.icon(
+                          onPressed: busy || checkingSetup
+                              ? null
+                              : configureServer,
+                          icon: const Icon(Icons.settings_ethernet),
+                          label: const Text('Atur server LAN'),
                         ),
                         TextButton(
                           onPressed: checkingSetup ? null : refreshSetup,

@@ -11,7 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 /// Tokens are memory-only; never written to preferences/logs. No offline authority.
 class ServerAccountService {
-  static const base = String.fromEnvironment('CAMPUS_API_URL');
+  static const buildBase = String.fromEnvironment('CAMPUS_API_URL');
   static const allowLan = bool.fromEnvironment('CAMPUS_ALLOW_LAN_HTTP');
   String? _token;
   Map<String, dynamic>? user;
@@ -20,37 +20,153 @@ class ServerAccountService {
   bool _syncing = false;
   String get _key =>
       'campus_server_profile_v1:${Uri.encodeComponent(base)}:${user!['id']}';
-  void _check() {
-    final uri = Uri.tryParse(base);
+  static const serverPreferenceKey = 'campus_selected_lan_api_v1';
+  String _base = buildBase;
+  String get base => _base;
+  Future<void>? _initializing;
+  bool _changingServer = false;
+  int _requests = 0;
+  Future<void> initialize() => _initializing ??= _loadServer();
+  Future<void> _loadServer() async {
+    final p = await SharedPreferences.getInstance();
+    final saved = p.getString(serverPreferenceKey);
+    if (saved != null) {
+      // Keep invalid saved value visible for repair; every API call validates it and fails closed.
+      _base = saved;
+    }
+  }
+
+  static String normalizeLanAddress(String input) {
+    final uri = Uri.tryParse(input.trim());
     if (uri == null ||
+        !['http', 'https'].contains(uri.scheme) ||
         !uri.hasAuthority ||
         uri.userInfo.isNotEmpty ||
         uri.hasQuery ||
         uri.hasFragment ||
-        !uri.path.endsWith('/api/v1')) {
+        uri.path != '/api/v1' ||
+        uri.port < 1 ||
+        uri.port > 65535) {
       throw Exception(
-        'CAMPUS_API_URL belum valid; harus berakhir /api/v1. Lihat panduan.',
+        'Alamat harus http(s)://IP-LAN:port/api/v1, tanpa slash akhir, akun, query atau fragment.',
       );
     }
-    final host = uri.host;
-    final octets = host.split('.').map(int.tryParse).toList();
+    final parts = uri.host.split('.');
+    final octets = parts.map(int.tryParse).toList();
+    final valid =
+        parts.length == 4 &&
+            List.generate(
+              parts.length,
+                  (i) =>
+              RegExp(r'^(0|[1-9][0-9]{0,2})$').hasMatch(parts[i]) &&
+                  octets[i] != null &&
+                  octets[i]! >= 0 &&
+                  octets[i]! <= 255,
+            ).every((v) => v);
     final private =
-        octets.length == 4 &&
-            octets.every((n) => n != null && n >= 0 && n <= 255) &&
+        valid &&
             (octets[0] == 10 ||
-                (octets[0] == 192 && octets[1] == 168) ||
-                (octets[0] == 172 && octets[1]! >= 16 && octets[1]! <= 31));
-    if (uri.scheme != 'https' &&
-        !(uri.scheme == 'http' &&
-            allowLan &&
-            (private || host == '127.0.0.1' || host == 'localhost'))) {
+                (octets[0] == 172 && octets[1]! >= 16 && octets[1]! <= 31) ||
+                (octets[0] == 192 && octets[1] == 168));
+    if (!private)
       throw Exception(
-        'Gunakan HTTPS. HTTP LAN hanya untuk uji dengan opt-in build.',
+        'Gunakan IPv4 LAN privat: 10.x.x.x, 172.16–31.x.x atau 192.168.x.x. Bukan localhost, 0.0.0.0, IP publik, atau nama domain.',
       );
+    return uri.toString();
+  }
+
+  static Future<String> testLanServer(String input) async {
+    final address = normalizeLanAddress(input);
+    final client = http.Client();
+    try {
+      final request = http.Request('GET', Uri.parse('$address/health'));
+      request.followRedirects = false;
+      request.headers['Accept'] = 'application/json';
+      // No Authorization, password, account data or cookies sent to candidate server.
+      final response = await client
+          .send(request)
+          .timeout(const Duration(seconds: 8));
+      if (response.statusCode != 200)
+        throw Exception(
+          'Health HTTP ${response.statusCode}. Periksa proyek Laravel dan route /api/v1/health.',
+        );
+      final bytes = <int>[];
+      await for (final chunk in response.stream.timeout(
+        const Duration(seconds: 8),
+      )) {
+        if (bytes.length + chunk.length > 16384)
+          throw Exception('Respons health terlalu besar.');
+        bytes.addAll(chunk);
+      }
+      final data = jsonDecode(utf8.decode(bytes));
+      if (data is! Map ||
+          data['status'] != 'ok' ||
+          data['service'] != 'Smart Campus API') {
+        throw Exception(
+          'Respons bukan health Smart Campus API yang diharapkan.',
+        );
+      }
+      return address;
+    } on TimeoutException {
+      throw Exception(
+        'Tes koneksi timeout. Periksa IP, Laravel --host=0.0.0.0, jaringan dan firewall privat.',
+      );
+    } finally {
+      client.close();
     }
   }
 
+  Future<void> selectLanServer(String input) async {
+    await initialize();
+    if (_changingServer ||
+        _requests != 0 ||
+        _syncing ||
+        user != null ||
+        _token != null) {
+      throw Exception(
+        'Tunggu proses selesai dan logout dahulu sebelum mengganti server.',
+      );
+    }
+    _changingServer = true;
+    try {
+      final address = await testLanServer(input);
+      final p = await SharedPreferences.getInstance();
+      if (!await p.setString(serverPreferenceKey, address))
+        throw Exception(
+          'Alamat tidak berhasil disimpan. Server aktif tidak diganti.',
+        );
+      _base = address;
+      _token = null;
+      user = null;
+      draft = {};
+      pending = false;
+      _libraryKeys.clear();
+      // Old per-server profile drafts and downloads remain on device, not uploaded.
+    } finally {
+      _changingServer = false;
+    }
+  }
+
+  void _check() {
+    normalizeLanAddress(base);
+  }
+
   Future<dynamic> call(
+      String method,
+      String path, [
+        Map<String, dynamic>? body,
+      ]) async {
+    await initialize();
+    if (_changingServer) throw Exception('Pergantian server sedang diproses.');
+    _requests++;
+    try {
+      return await _callCurrent(method, path, body);
+    } finally {
+      _requests--;
+    }
+  }
+
+  Future<dynamic> _callCurrent(
       String method,
       String path, [
         Map<String, dynamic>? body,
@@ -107,6 +223,17 @@ class ServerAccountService {
   }
 
   Future<void> login(String login, String password) async {
+    await initialize();
+    if (_changingServer) throw Exception('Pergantian server sedang diproses.');
+    _requests++;
+    try {
+      await _loginCurrent(login, password);
+    } finally {
+      _requests--;
+    }
+  }
+
+  Future<void> _loginCurrent(String login, String password) async {
     final data = await call('POST', '/login', {
       'login': login.trim(),
       'password': password,

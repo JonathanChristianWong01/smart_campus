@@ -1,3 +1,5 @@
+import '../widgets/campus_section_style.dart';
+
 import 'dart:async';
 import 'dart:io';
 
@@ -33,7 +35,7 @@ class _PustakaScreenState extends State<PustakaScreen>
   bool _detailOpen = false;
   bool _busy = false, _enabled = false;
   String? _error, _noticeError;
-  static const _navy = Color(0xFF102D50), _gold = Color(0xFFFFD34E);
+  static const _navy = Color(0xFF102D50);
   bool get _admin => _data?['actor']['role'] == 'admin';
   int get _actor => _data!['actor']['id'] as int;
   List<Map<String, dynamic>> _rows(String key) => (_data?[key] as List? ?? [])
@@ -101,7 +103,8 @@ class _PustakaScreenState extends State<PustakaScreen>
       } catch (_) {
         if (mounted) {
           setState(
-                () => _noticeError = 'Pengingat sistem belum tersedia. Notifikasi dalam aplikasi tetap dapat dibaca.',
+                () => _noticeError =
+            'Pengingat sistem belum tersedia. Notifikasi dalam aplikasi tetap dapat dibaca.',
           );
         }
       }
@@ -540,10 +543,9 @@ class _PustakaScreenState extends State<PustakaScreen>
   Widget _loan(Map loan) {
     final own = loan['borrower'] == _actor;
     final fine = loan['fine'] as int;
-    final payments = _rows('payments')
-        .where((p) => p['loan'] == loan['id'])
-        .toList()
-        .reversed;
+    final payments = _rows(
+      'payments',
+    ).where((p) => p['loan'] == loan['id']).toList().reversed;
     return _card([
       Text(
         loan['title'] as String,
@@ -886,7 +888,10 @@ class _PustakaScreenState extends State<PustakaScreen>
     ),
   );
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) =>
+      Theme(data: campusSectionTheme(context), child: _buildPage(context));
+
+  Widget _buildPage(BuildContext context) {
     if (_store == null)
       return const Center(
         child: Padding(
@@ -934,68 +939,75 @@ class _PustakaScreenState extends State<PustakaScreen>
         .toList()
         .reversed;
     return Scaffold(
-      backgroundColor: const Color(0xfff3f6fa),
+      backgroundColor: const Color(0xfff5f6f8),
       body: SafeArea(
         child: RefreshIndicator(
           onRefresh: _refresh,
           child: ListView(
             padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
             children: [
-              Container(
-                padding: const EdgeInsets.all(20),
-                decoration: BoxDecoration(
-                  color: _navy,
-                  borderRadius: BorderRadius.circular(20),
+              CampusSectionTitle(
+                'Pustaka',
+                subtitle: 'Katalog dan peminjaman buku kampus.',
+                action: IconButton(
+                  tooltip: 'Muat ulang',
+                  onPressed: _busy ? null : _refresh,
+                  icon: const Icon(Icons.refresh, size: 22, color: _navy),
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Row(
-                      children: [
-                        const Icon(
-                          Icons.local_library_outlined,
-                          color: _gold,
-                          size: 30,
-                        ),
-                        const SizedBox(width: 12),
-                        const Expanded(
-                          child: Text(
-                            'Pustaka Kampus',
-                            style: TextStyle(
-                              fontSize: 23,
-                              fontWeight: FontWeight.w700,
-                              color: Colors.white,
-                            ),
-                          ),
-                        ),
-                        IconButton(
-                          tooltip: 'Muat ulang',
-                          onPressed: _busy ? null : _refresh,
-                          icon: const Icon(Icons.refresh, color: Colors.white),
-                        ),
-                      ],
+              ),
+              Row(
+                children: [
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: const Color(0xffe9eef5),
+                      borderRadius: BorderRadius.circular(6),
                     ),
-                    const SizedBox(height: 10),
-                    const Text(
-                      'Temukan buku, ajukan pinjaman, dan pantau pengembalian.',
-                      style: TextStyle(color: Colors.white, height: 1.5),
+                    child: const Padding(
+                      padding: EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                      child: Text(
+                        'Lokal',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: _navy,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
                     ),
-                    const SizedBox(height: 12),
-                    Text(
+                  ),
+                  const SizedBox(width: 9),
+                  Expanded(
+                    child: Text(
                       _admin
-                          ? 'Admin • Mode lokal'
-                          : '${_data?['actor']['username'] ?? 'Memuat…'} • Mode lokal',
-                      style: const TextStyle(color: Color(0xffd3dfed)),
+                          ? 'Admin'
+                          : '${_data?['actor']['username'] ?? 'Memuat…'}',
+                      style: const TextStyle(
+                        fontSize: 13,
+                        color: Color(0xff637083),
+                      ),
                     ),
-                  ],
-                ),
+                  ),
+                  TextButton.icon(
+                    onPressed: () => showDialog<void>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: const Text('Penyimpanan pustaka'),
+                        content: const Text(
+                          'Data pustaka ini tersimpan pada HP, bukan sinkron MySQL. Akun lokal dan akun server tetap terpisah.',
+                        ),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(ctx),
+                            child: const Text('Tutup'),
+                          ),
+                        ],
+                      ),
+                    ),
+                    icon: const Icon(Icons.info_outline, size: 16),
+                    label: const Text('Info', style: TextStyle(fontSize: 12)),
+                  ),
+                ],
               ),
               const SizedBox(height: 12),
-              const Text(
-                'Data pada HP ini, bukan sinkron MySQL. Akun lokal dan server tetap terpisah.',
-                style: TextStyle(fontSize: 12, height: 1.5),
-              ),
-              const SizedBox(height: 20),
               if (_busy) const LinearProgressIndicator(),
               if (_error != null)
                 Padding(
@@ -1016,31 +1028,37 @@ class _PustakaScreenState extends State<PustakaScreen>
                   ),
                 ),
               if (_data != null) ...[
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final section in [
-                      'Katalog',
-                      'Pinjaman',
-                      'Riwayat',
-                      'Notifikasi',
-                      if (_admin) 'Pengelolaan',
-                    ])
-                      ChoiceChip(
-                        selected: _section == section,
-                        label: Text(
-                          section == 'Pinjaman'
-                              ? (_admin ? 'Transaksi' : 'Pinjaman Saya')
-                              : section == 'Notifikasi'
-                              ? 'Notifikasi ($unread)'
-                              : section,
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: Row(
+                    children: [
+                      for (final section in [
+                        'Katalog',
+                        'Pinjaman',
+                        'Riwayat',
+                        'Notifikasi',
+                        if (_admin) 'Pengelolaan',
+                      ])
+                        Padding(
+                          padding: const EdgeInsets.only(right: 7),
+                          child: ChoiceChip(
+                            selected: _section == section,
+                            label: Text(
+                              section == 'Pinjaman'
+                                  ? (_admin ? 'Transaksi' : 'Pinjaman Saya')
+                                  : section == 'Notifikasi'
+                                  ? unread == 0
+                                  ? 'Notifikasi'
+                                  : 'Notifikasi ($unread)'
+                                  : section,
+                            ),
+                            onSelected: _busy
+                                ? null
+                                : (_) => setState(() => _section = section),
+                          ),
                         ),
-                        onSelected: _busy
-                            ? null
-                            : (_) => setState(() => _section = section),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
                 const SizedBox(height: 20),
                 if (_section == 'Katalog') ...[
@@ -1048,7 +1066,7 @@ class _PustakaScreenState extends State<PustakaScreen>
                     controller: _query,
                     onChanged: (_) => setState(() {}),
                     decoration: InputDecoration(
-                      hintText: 'Cari judul, kategori, penulis, ISBN',
+                      hintText: 'Cari judul atau penulis',
                       prefixIcon: const Icon(Icons.search),
                       filled: true,
                       fillColor: Colors.white,
@@ -1077,7 +1095,12 @@ class _PustakaScreenState extends State<PustakaScreen>
                   ),
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Hanya buku tersedia'),
+                    title: const Text(
+                      'Tersedia saja',
+                      style: TextStyle(fontSize: 14),
+                    ),
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
                     value: _availableOnly,
                     onChanged: (v) =>
                         setState(() => _availableOnly = v ?? false),
@@ -1102,15 +1125,59 @@ class _PustakaScreenState extends State<PustakaScreen>
                   Text(
                     'Seluruh koleksi (${items.length})',
                     style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
                   const SizedBox(height: 12),
                   if (items.isEmpty)
                     _card([
-                      const Text(
-                        'Belum ada buku yang cocok. Admin dapat mengisi katalog melalui Pengelolaan.',
+                      Center(
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 16),
+                          child: Column(
+                            children: [
+                              const Icon(
+                                Icons.menu_book_outlined,
+                                size: 32,
+                                color: Color(0xff718096),
+                              ),
+                              const SizedBox(height: 12),
+                              Text(
+                                all.isEmpty
+                                    ? 'Katalog masih kosong'
+                                    : 'Buku tidak ditemukan',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 7),
+                              Text(
+                                all.isEmpty
+                                    ? 'Koleksi yang ditambahkan akan tampil di sini.'
+                                    : 'Coba kata kunci atau filter lain.',
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  color: Color(0xff637083),
+                                  height: 1.5,
+                                ),
+                              ),
+                              if (_admin && all.isEmpty) ...[
+                                const SizedBox(height: 12),
+                                TextButton(
+                                  onPressed: _busy
+                                      ? null
+                                      : () => setState(
+                                        () => _section = 'Pengelolaan',
+                                  ),
+                                  child: const Text('Kelola katalog'),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
                       ),
                     ]),
                   for (final item in items) _bookTile(item),
@@ -1174,20 +1241,26 @@ class _PustakaScreenState extends State<PustakaScreen>
                     ),
                     Wrap(
                       children: [
-                        _button('Aktifkan / minta izin', () async {
-                          try {
-                            final ok = await _notifications.request();
-                            if (mounted) {
-                              setState(() => _enabled = ok);
-                              _message(
-                                ok ? 'Pengingat diaktifkan.' : 'Izin tidak diberikan atau diblokir. Periksa pengaturan notifikasi Android.',
-                              );
-                              await _refresh();
+                        _button(
+                          'Aktifkan / minta izin',
+                              () async {
+                            try {
+                              final ok = await _notifications.request();
+                              if (mounted) {
+                                setState(() => _enabled = ok);
+                                _message(
+                                  ok
+                                      ? 'Pengingat diaktifkan.'
+                                      : 'Izin tidak diberikan atau diblokir. Periksa pengaturan notifikasi Android.',
+                                );
+                                await _refresh();
+                              }
+                            } catch (e) {
+                              _message(e);
                             }
-                          } catch (e) {
-                            _message(e);
-                          }
-                        }, icon: Icons.notifications_active_outlined),
+                          },
+                          icon: Icons.notifications_active_outlined,
+                        ),
                         _button('Nonaktifkan', () async {
                           try {
                             await _notifications.disable();
